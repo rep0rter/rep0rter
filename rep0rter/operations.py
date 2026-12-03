@@ -244,7 +244,9 @@ def check_health(db_path, *, backup_dir=None, now=None, stale_seconds=9000,
             _issue(issues, 'disk_low', 'Free disk below configured reserve')
         with readonly(db_path) as conn:
             conn.execute('SELECT count(*) FROM events').fetchone()
-            runs = [dict(r) for r in conn.execute('SELECT * FROM runs ORDER BY id DESC LIMIT 3')]
+            # Starting a retry does not resolve failures from completed runs.
+            runs = conn.execute('''SELECT error FROM runs
+                WHERE finished_at IS NOT NULL ORDER BY id DESC LIMIT 3''').fetchall()
             raw = conn.execute("SELECT value FROM kv WHERE key='collector_health'").fetchone()
             health = json.loads(raw[0]) if raw else {}
             details['collector'] = health

@@ -92,7 +92,7 @@ def test_health_is_readonly_and_validates_collection_not_run_exit(operational_db
 
 def test_health_failures_stale_backup_disk_and_clock(operational_db, tmp_path):
     with sqlite3.connect(operational_db) as conn:
-        for i in range(3):
+        for i in range(2):
             conn.execute('INSERT INTO runs(started_at,finished_at,error) VALUES (?,?,?)', (200 + i, 210 + i, 'failed'))
         conn.execute("UPDATE events SET first_seen=999990,ts=1000000 WHERE id='event'")
         conn.execute('INSERT INTO runs(started_at) VALUES (200)')
@@ -111,11 +111,21 @@ def test_three_failed_runs_and_recovery_alert_dedup(operational_db):
     notices, state = ops.alert_transitions(result, {}, now=200)
     assert len(notices) == 1
     assert notices[0]['kind'] == 'alert'
+
+    with sqlite3.connect(operational_db) as conn:
+        retry_id = conn.execute('INSERT INTO runs(started_at) VALUES (250)').lastrowid
+    result = ops.check_health(operational_db, now=300, min_free_bytes=0)
+    assert 'consecutive_failures' in result['issues']
     notices, state = ops.alert_transitions(result, state, now=300)
     assert notices == []
-    notices, state = ops.alert_transitions({'issues': {}}, state, now=400)
+
+    with sqlite3.connect(operational_db) as conn:
+        conn.execute('UPDATE runs SET finished_at=? WHERE id=?', (350, retry_id))
+    result = ops.check_health(operational_db, now=400, min_free_bytes=0)
+    assert result['healthy']
+    notices, state = ops.alert_transitions(result, state, now=400)
     assert len(notices) == 1 and notices[0]['kind'] == 'recovery'
-    notices, state = ops.alert_transitions({'issues': {}}, state, now=500)
+    notices, state = ops.alert_transitions(result, state, now=500)
     assert notices == []
 
 
