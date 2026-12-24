@@ -3,7 +3,7 @@
   <h1 id="login-title">{{ copy.login_signed_in if owner else copy.login_title }}</h1>
   <p class="login-intro">{{ copy.login_next if owner else copy.login_intro }}</p>
   {% if error %}<p class="login-notice" role="alert">{{ explain(error).text }}</p>{% endif %}
-  {% if error and not owner and request.method == 'POST' and request.path in ('/write', '/submit') %}<p class="draft-kept" data-draft-kept="{{ request.path }}" data-draft-safe hidden>{{ ui.icon('check') }}<span>{{ error_copy.draft_kept }}</span></p>{% endif %}
+  {% if error and not owner and request.method == 'POST' and request.path in ('/write', '/submit') %}<p class="draft-kept" data-draft-kept="{{ request.path }}" hidden>{{ ui.icon('check') }}<span>{{ error_copy.draft_kept }}</span></p>{% endif %}
   {% if not cfg.google_login_enabled %}
     <p class="login-notice" role="status">{{ copy.login_unavailable }}. {{ copy.login_later }}</p>
   {% elif owner %}

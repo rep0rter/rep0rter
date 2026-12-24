@@ -194,7 +194,7 @@ def resumed_draft(page):
     # Signing in again after the session expired mid-publish.
     expired_session(page)
     origin = "{0.scheme}://{0.netloc}".format(urlsplit(page.url))
-    page.goto(origin + "/__preview/sign-in?next=/write%3Flang%3Den", wait_until="networkidle")
+    page.goto(origin + "/__preview/sign-in?account=resumed&next=/write%3Flang%3Den", wait_until="networkidle")
 
 
 # (id, server, path, setup, options)
@@ -262,7 +262,7 @@ STATES = [
     ("project-not-found", "base", "/__preview/sign-in?next=/projects/unknown%3Flang%3Den", None, {}),
     ("write-form-expired", "base", "/__preview/sign-in?next=/write%3Flang%3Den", expired_form, {}),
     ("write-session-expired", "base", "/__preview/sign-in?next=/write%3Flang%3Den", expired_session, {}),
-    ("write-draft-resumed", "base", "/__preview/sign-in?next=/write%3Flang%3Den", resumed_draft, {}),
+    ("write-draft-resumed", "base", "/__preview/sign-in?account=resumed&next=/write%3Flang%3Den", resumed_draft, {}),
     ("write-error-zh-TW", "base", "/__preview/sign-in?next=/write%3Flang%3Dzh-TW",
      lambda p: (submit("publish", lambda q: fill_story(q, evidence="not a link"))(p), scroll_to("#evidence")(p)), {}),
     ("projects-error-ja", "base", "/__preview/sign-in?next=/projects%3Flang%3Dja",

@@ -54,11 +54,11 @@ _SKIPPED_COPY = {
 _MESSAGES = {
     'Include at most five evidence links, one per line.': (
         'evidence', '佐證連結最多五個，每行一個。',
-        '根拠リンクは 5 件まで、1 行に 1 件入力してください。',
+        '参考リンクは 5 件まで、1 行に 1 件入力してください。',
         '근거 링크는 한 줄에 하나씩, 최대 5개까지 입력해 주세요.'),
     'Evidence links must be public http:// or https:// URLs without credentials.': (
         'evidence', '佐證連結必須是公開的 http:// 或 https:// 網址，且不含帳號密碼。',
-        '根拠リンクには、認証情報を含まない公開の http:// または https:// の URL を入力してください。',
+        '参考リンクには、認証情報を含まない公開の http:// または https:// の URL を入力してください。',
         '근거 링크는 로그인 정보가 없는 공개 http:// 또는 https:// 주소여야 합니다.'),
     'Hashtags must contain a letter and be at most 48 characters.': (
         'hashtags', '每個主題標籤至少要有一個文字，最多 48 個字元。',
@@ -125,7 +125,7 @@ _MESSAGES = {
     'You can publish up to five stories or projects in 24 hours. Please try again later.': (
         '', '24 小時內最多可發布五則報導或專案，請稍後再試。',
         '24 時間に公開できる記事とプロジェクトは合計 5 件までです。しばらくしてからお試しください。',
-        '24시간 동안 소식과 프로젝트를 합해 최대 5개까지 게시할 수 있습니다. 나중에 다시 시도해 주세요.'),
+        '24시간 동안 기사와 프로젝트를 합해 최대 5개까지 게시할 수 있습니다. 나중에 다시 시도해 주세요.'),
     'Could not read this source. Check the public repository or RSS 2.0 URL; the next scheduled check will retry.': (
         '', '無法讀取這個來源。請檢查公開儲存庫或 RSS 2.0 網址；下次排程檢查會再試一次。',
         'この情報源を読み込めませんでした。公開リポジトリまたは RSS 2.0 の URL を確認してください。次回の確認で再試行します。',
@@ -133,14 +133,14 @@ _MESSAGES = {
     'Your story is saved, but the feed could not refresh yet. Retry publishing to refresh it, or wait for the next scheduled update.': (
         '', '報導已儲存，但消息列表尚未更新。你可以重試發布，或等待下次排程更新。',
         '記事は保存されましたが、ニュース一覧をまだ更新できていません。公開を再試行するか、次回の定期更新をお待ちください。',
-        '소식은 저장되었지만 목록이 아직 갱신되지 않았습니다. 게시를 다시 시도하거나 다음 예약 업데이트를 기다려 주세요.'),
+        '기사는 저장되었지만 목록이 아직 갱신되지 않았습니다. 게시를 다시 시도하거나 다음 예약 업데이트를 기다려 주세요.'),
     'Your project is saved, but the feed could not refresh yet. Retry publishing to refresh it, or wait for the next scheduled update.': (
         '', '專案已儲存，但消息列表尚未更新。你可以重試發布，或等待下次排程更新。',
         'プロジェクトは保存されましたが、ニュース一覧をまだ更新できていません。公開を再試行するか、次回の定期更新をお待ちください。',
         '프로젝트는 저장되었지만 목록이 아직 갱신되지 않았습니다. 게시를 다시 시도하거나 다음 예약 업데이트를 기다려 주세요.'),
     'Sign in with Google before publishing a story.': (
         '', '請先使用 Google 登入，再發布報導。', '記事を公開する前に、Google でログインしてください。',
-        '소식을 게시하기 전에 Google로 로그인해 주세요.'),
+        '기사를 게시하기 전에 Google로 로그인해 주세요.'),
     'Sign in with Google before posting your project.': (
         '', '請先使用 Google 登入，再發布專案。', 'プロジェクトを投稿する前に、Google でログインしてください。',
         '프로젝트를 게시하기 전에 Google로 로그인해 주세요.'),
@@ -182,7 +182,9 @@ def explain(message: str | None, language: str) -> Problem:
 PAGE_COPY = {
     'en': {
         'missing': ('This page isn’t here', 'The link may be mistyped or out of date, or the story may have been withdrawn.'),
+        'missing_project': ('This project isn’t here', 'The link may be out of date, or the project may belong to another account.'),
         'expired': ('This form expired', 'This attempt published nothing. Open the form again to continue.'),
+        'saved': ('Your earlier post is saved', 'This form expired, but what you published with it is safe. It appears in the feed after the next update.'),
         'too_large': ('That was too much text to send', 'This attempt published nothing. Go back, shorten the text, and try again.'),
         'refused': ('That request didn’t go through', 'This attempt published nothing. Go back and try again.'),
         'failed': ('Something went wrong on our side', 'If you were publishing, check the feed before you try again.'),
@@ -193,7 +195,9 @@ PAGE_COPY = {
     },
     'zh-TW': {
         'missing': ('找不到這個頁面', '連結可能有誤或已過期，也可能是報導已撤下。'),
+        'missing_project': ('找不到這個專案', '連結可能已過期，或這個專案屬於另一個帳號。'),
         'expired': ('這份表單已逾時', '這次沒有發布任何內容。請重新開啟表單繼續。'),
+        'saved': ('你先前發布的內容已儲存', '這份表單已逾時，但你用它發布的內容已經儲存，下次更新後會出現在消息列表。'),
         'too_large': ('送出的文字太長了', '這次沒有發布任何內容。請返回上一頁縮短文字後再試一次。'),
         'refused': ('這個要求沒有完成', '這次沒有發布任何內容。請返回上一頁再試一次。'),
         'failed': ('我們這邊發生問題', '如果你正在發布內容，請先查看消息列表，再決定是否重試。'),
@@ -204,7 +208,9 @@ PAGE_COPY = {
     },
     'ja': {
         'missing': ('このページは見つかりません', 'リンクが間違っているか古い、または記事が取り下げられた可能性があります。'),
+        'missing_project': ('このプロジェクトは見つかりません', 'リンクが古いか、別のアカウントのプロジェクトの可能性があります。'),
         'expired': ('フォームの有効期限が切れました', '今回の操作では何も公開されていません。フォームを開き直して続けてください。'),
+        'saved': ('先に公開した内容は保存済みです', 'このフォームは期限切れですが、公開した内容は保存されています。次回の更新後にニュース一覧へ表示されます。'),
         'too_large': ('送信した文章が長すぎます', '今回の操作では何も公開されていません。前のページに戻り、短くしてからお試しください。'),
         'refused': ('リクエストを完了できませんでした', '今回の操作では何も公開されていません。前のページに戻ってもう一度お試しください。'),
         'failed': ('こちら側で問題が発生しました', '公開の途中だった場合は、再試行する前にニュース一覧をご確認ください。'),
@@ -215,7 +221,9 @@ PAGE_COPY = {
     },
     'ko': {
         'missing': ('페이지를 찾을 수 없습니다', '링크가 잘못되었거나 오래되었을 수 있고, 소식이 철회되었을 수도 있습니다.'),
+        'missing_project': ('프로젝트를 찾을 수 없습니다', '링크가 오래되었거나 다른 계정의 프로젝트일 수 있습니다.'),
         'expired': ('양식이 만료되었습니다', '이번 시도로는 아무것도 게시되지 않았습니다. 양식을 다시 열어 계속해 주세요.'),
+        'saved': ('앞서 게시한 내용은 저장되었습니다', '이 양식은 만료되었지만 게시한 내용은 저장되어 있습니다. 다음 업데이트 후 소식 목록에 표시됩니다.'),
         'too_large': ('보낸 글이 너무 깁니다', '이번 시도로는 아무것도 게시되지 않았습니다. 이전 페이지로 돌아가 글을 줄인 뒤 다시 시도해 주세요.'),
         'refused': ('요청을 완료하지 못했습니다', '이번 시도로는 아무것도 게시되지 않았습니다. 이전 페이지로 돌아가 다시 시도해 주세요.'),
         'failed': ('저희 쪽에 문제가 생겼습니다', '게시하던 중이었다면 다시 시도하기 전에 소식 목록을 확인해 주세요.'),

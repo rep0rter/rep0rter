@@ -6,8 +6,11 @@ from bs4 import BeautifulSoup
 import pytest
 
 from rep0rter import web as web_module
+from rep0rter.account_copy import ACCOUNT_COPY
 from rep0rter.account_errors import PAGE_COPY, explain
 from rep0rter.i18n import LANGUAGES
+from rep0rter.publishers import site
+from rep0rter.store import Store
 from test_project_web import fields, login, post_form, web  # noqa: F401  (fixture)
 
 PACKAGE = Path(web_module.__file__).parent
@@ -71,11 +74,11 @@ def test_missing_page_links_stay_on_this_site_and_assets_stay_small(web):
 
 def test_expired_form_says_nothing_was_published_and_reopens_it(web, monkeypatch):
     client, _ = login(web, monkeypatch)
-    response = client.post('/submit?lang=ja', data=post_form(client, csrf='stale'))
+    response = client.post('/submit?lang=ko', data=post_form(client, csrf='stale', ui_language='ja'))
     page = BeautifulSoup(response.text, 'html.parser')
     assert response.status_code == 400 and page.h1.text == PAGE_COPY['ja']['expired'][0]
     assert page.select_one('.button-primary')['href'] == '/submit?lang=ja'
-    assert page.select_one('[data-draft-safe]')['data-draft-kept'] == '/submit'
+    assert page.select_one('[data-draft-kept]')['data-draft-kept'] == '/submit'
     assert response.headers['Cache-Control'] == 'no-store'
 
 
@@ -85,6 +88,7 @@ def test_another_owners_project_is_missing_but_still_shows_who_is_signed_in(web,
     page = BeautifulSoup(response.text, 'html.parser')
     assert response.status_code == 404 and page.select_one('.sign-in-link[data-signed-in]')
     assert page.select_one('.button-primary')['href'] == '/projects?lang=ko'
+    assert page.select_one('.login-intro').text == PAGE_COPY['ko']['missing_project'][1]
 
 
 def test_oversized_form_has_a_page_instead_of_a_second_failure(web, monkeypatch):
@@ -112,12 +116,67 @@ def test_form_errors_name_their_field_in_the_chosen_language(web, monkeypatch):
     assert '公開專案網址' in notice.text and 'Enter a valid' not in response.text
 
 
-def test_only_a_refused_submission_marks_its_draft_as_unpublished(web):
-    client = web[0].test_client()
-    refused = client.post('/write', data=fields(client.get('/write')))
-    assert refused.status_code == 401 and 'data-draft-safe' in refused.text
-    assert 'data-draft-safe' not in client.get('/write').text
-    assert 'data-draft-safe' not in client.get('/auth/sign-in?destination=/write').text
+def body(response):
+    return BeautifulSoup(response.text, 'html.parser').body
+
+
+def story_form(client, **changes):
+    values = dict(fields(client.get('/write')), title='Tool library opens', description='Forty tools to borrow.',
+                  author='Maintainer', owner_confirmed='yes')
+    return dict(values, **changes)
+
+
+@pytest.mark.parametrize('path, make', [('/write', story_form), ('/submit', post_form)])
+def test_only_text_that_was_not_saved_is_safe_to_offer_again(web, monkeypatch, path, make):
+    client, _ = login(web, monkeypatch)
+    unsent = make(client)
+    broken = {'url': 'ftp://example.test'} if path == '/submit' else {'evidence': 'not a link'}
+    assert body(client.post(path, data=dict(unsent, **broken)))['data-draft-state'] == 'unpublished'
+    assert body(client.post(path, data=dict(unsent, csrf='stale')))['data-draft-state'] == 'unpublished'
+    assert 'data-draft-state' not in body(client.post(path, data=dict(unsent, submission_token='forged'))).attrs
+    assert 'data-draft-state' not in body(client.get(path)).attrs
+
+    # Saved, but the feed could not refresh: every later answer to this form must say so.
+    monkeypatch.setattr(site, 'build', lambda *args: 1 / 0)
+    saved = client.post(path, data=unsent)
+    assert saved.status_code == 503 and body(saved)['data-draft-state'] == 'published'
+    assert body(client.post(path, data=dict(unsent, **broken)))['data-draft-state'] == 'published'
+    if path == '/write':
+        assert body(client.post(path, data=dict(unsent, action='preview')))['data-draft-state'] == 'published'
+    expired = client.post(path, data=dict(unsent, csrf='stale', ui_language='ja'))
+    page = BeautifulSoup(expired.text, 'html.parser')
+    assert expired.status_code == 400 and page.body['data-draft-state'] == 'published'
+    assert page.h1.text == PAGE_COPY['ja']['saved'][0] and not page.select('[data-draft-kept]')
+    signed_out = web[0].test_client().post(path, data=unsent)
+    assert signed_out.status_code == 401 and body(signed_out)['data-draft-state'] == 'published'
+    with Store(web[1].db_path) as store:
+        assert store.conn.execute('SELECT COUNT(*) FROM posts').fetchone()[0] == 1
+
+
+def test_signed_out_submission_is_kept_for_its_own_account_only(web, monkeypatch):
+    first, _ = login(web, monkeypatch)
+    form = story_form(first)
+    refused = web[0].test_client().post('/write', data=form)
+    assert refused.status_code == 401 and body(refused)['data-draft-state'] == 'unpublished'
+    owner = body(first.get('/write'))['data-draft-owner']
+    assert owner == body(first.get('/submit'))['data-draft-owner']
+    with Store(web[1].db_path) as store:
+        assert owner not in store.conn.execute('SELECT id FROM project_accounts').fetchone()[0]
+    second, _ = login(web, monkeypatch, claims={'sub': 'someone-else'})
+    assert body(second.get('/write'))['data-draft-owner'] != owner
+
+
+def test_reads_refused_by_the_protocol_do_not_talk_about_publishing(web, monkeypatch):
+    client, _ = login(web, monkeypatch)
+    client.post('/submit', data=post_form(client))
+    response = client.get('/', headers={'Range': 'bytes=99999999-'})
+    assert response.status_code == 416 and 'published' not in response.text
+
+
+def test_error_names_the_field_as_the_form_labels_it():
+    for language in EDITIONS:
+        message = explain('Evidence links must be public http:// or https:// URLs without credentials.', language).text
+        assert ACCOUNT_COPY[language]['evidence'] in message
 
 
 def test_community_source_page_uses_the_name_its_cards_link_with(web, monkeypatch):

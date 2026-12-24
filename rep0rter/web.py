@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
@@ -160,7 +161,7 @@ def create_app(cfg: Config | None = None) -> Flask:
                 'error_copy': PAGE_COPY[language], 'explain': lambda error: explain(error, language)}
 
 
-    def sign_in_page(*, error=None, status=200, destination='/auth/return', values=None):
+    def sign_in_page(*, error=None, status=200, destination='/auth/return', values=None, draft=None):
         language = ui_language()
         return render_template(
             '_login_card.html' if request.args.get('fragment') == '1' else 'login.html',
@@ -168,7 +169,7 @@ def create_app(cfg: Config | None = None) -> Flask:
             ui_language=language, owner=account() if cfg.google_login_enabled else None,
             csrf=csrf_token() if cfg.google_login_enabled else '', error=error,
             destination=destination, return_to=reader_return(request.values.get('return_to', session.get('reader_return', '/'))),
-            login_tag=(values or {}).get('hashtags', session.get('login_tag', '')),
+            login_tag=(values or {}).get('hashtags', session.get('login_tag', '')), **(draft or {}),
         ), status
 
     @app.get('/auth/sign-in')
@@ -192,11 +193,33 @@ def create_app(cfg: Config | None = None) -> Flask:
             return redirect(target, code=303)
         return sign_in_page(destination=destination, values=values, status=200 if cfg.google_login_enabled else 503)
 
+    def draft_context(owner):
+        # Whether the text just sent is already saved, decided here from its signed id:
+        # the browser may offer it again only when the answer is a certain "no".
+        context = {}
+        if owner:
+            # Lets a tab give a kept draft back to its author only; reveals no account id.
+            context['draft_owner'] = hmac.new(cfg.web_secret_key.encode(), f"draft:{owner['id']}".encode(),
+                                              hashlib.sha256).hexdigest()[:24]
+        if request.method == 'POST' and request.path in ('/write', '/submit'):
+            try:
+                # The age is ignored on purpose: an expired form may have been saved earlier.
+                identity = URLSafeTimedSerializer(
+                    cfg.web_secret_key, salt='story-submission' if request.path == '/write' else 'project-submission',
+                ).loads(request.form.get('submission_token', ''))
+                saved = store().conn.execute('SELECT 1 FROM project_submissions WHERE event_id=?',
+                                             (f"project:{identity['id']}",)).fetchone()
+                context['draft_state'] = 'published' if saved else 'unpublished'
+            except (BadSignature, KeyError, TypeError, HTTPException, sqlite3.Error):
+                pass  # Unknown: the browser never offers the text again.
+        return context
+
     def form_page(*, error=None, status=200, values=None, saved_post=None, story=False, preview=None):
         owner = account() if cfg.google_login_enabled else None
         if not owner:
             destination = '/write' if story else '/projects' if request.path.startswith('/projects') else '/submit'
-            return sign_in_page(error=error, status=status, destination=destination, values=values)
+            return sign_in_page(error=error, status=status, destination=destination, values=values,
+                                draft=draft_context(None) if cfg.google_login_enabled else {})
         token = None
         if owner:
             # A signed, account-bound id makes resubmission safe across tabs,
@@ -207,11 +230,17 @@ def create_app(cfg: Config | None = None) -> Flask:
         return render_template(
             'write.html' if story else 'submit.html', cfg=cfg, owner=owner, error=error, values=values or {},
             languages=LANGUAGES, csrf=csrf_token() if cfg.google_login_enabled else '',
-            submission_token=token, saved_post=saved_post, preview=preview,
+            submission_token=token, saved_post=saved_post, preview=preview, **draft_context(owner),
         ), status
 
-    def error_language():
-        # The rejected body may be unreadable (413), so only the URL and session are consulted.
+    def error_language(status):
+        # A form keeps the language it was shown in. An oversized body cannot be read again.
+        if request.method == 'POST' and status != 413:
+            try:
+                if request.form.get('ui_language') in LANGUAGES:
+                    return request.form['ui_language']
+            except HTTPException:
+                pass
         edition = re.search(r'/index\.(zh-TW|ja|ko)\.html$', request.path)
         value = request.args.get('lang') or (edition[1] if edition else session.get('ui_language', 'en'))
         return value if value in LANGUAGES else 'en'
@@ -223,11 +252,20 @@ def create_app(cfg: Config | None = None) -> Flask:
         # Missing images, scripts and feeds keep their small plain response.
         if exc.response is not None or status < 400 or (suffix and suffix != '.html'):
             return exc
-        language = g.error_language = error_language()
+        # Protocol refusals of a read (such as an unsatisfiable Range) are not about publishing.
+        if request.method != 'POST' and status < 500 and status not in (404, 405):
+            return exc
+        language = g.error_language = error_language(status)
         form = request.path if request.path in ('/write', '/submit') else ''
         account_path = bool(form) or request.path.startswith(('/auth/', '/projects'))
         kind = ('failed' if status >= 500 else 'missing' if status in (404, 405) else 'too_large' if status == 413
                 else 'expired' if status in (400, 403) and account_path and request.method == 'POST' else 'refused')
+        owner = account() if account_path and status < 500 and cfg.google_login_enabled else None
+        draft = draft_context(owner) if kind == 'expired' and form else {}
+        if draft.get('draft_state') == 'published':
+            kind = 'saved'
+        if kind == 'missing' and request.path.startswith('/projects/'):
+            kind = 'missing_project'
         texts = PAGE_COPY[language]
         query = '?' + urlencode({'lang': language})
         next_step = None
@@ -246,7 +284,7 @@ def create_app(cfg: Config | None = None) -> Flask:
 
         page = render_template('error.html', cfg=cfg, page_copy={'title': texts[kind][0], 'body': texts[kind][1]},
                                next_step=next_step,
-                               owner=account() if account_path and status < 500 and cfg.google_login_enabled else None,
+                               owner=owner, **draft,
                                home='/' + (page_name(language) if language != 'en' else ''),
                                draft_form=form if kind == 'expired' else '', account_page_name=same_page)
         # Keep protocol headers such as Allow and Retry-After.

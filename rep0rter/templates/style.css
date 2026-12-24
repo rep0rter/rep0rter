@@ -1015,7 +1015,8 @@ blockquote { margin: 14px 0; padding: 18px; white-space: pre-wrap; background: v
 :root .image-viewer-note { position: static; display: flex; align-items: center; gap: 10px; margin: 0; padding: 10px 20px; border: 1px solid color-mix(in srgb, var(--warning-text) 35%, transparent); border-bottom: 0; border-radius: 20px 20px 0 0; background: var(--warning-bg); color: var(--warning-text); font-size: 15px; font-weight: 700; line-height: 1.4; box-shadow: none; }
 :root .report-figure--superseded .figure-superseded::before, :root .image-viewer-note::before { content: "!"; display: inline-grid; place-items: center; flex: 0 0 auto; width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid currentColor; font-size: 13px; }
 :root .report-figure--superseded .image-link { border-top-left-radius: 0; border-top-right-radius: 0; }
-:root .report-figure--superseded .source-card { opacity: .6; filter: grayscale(.6); }
+/* Its band says it is out of date; the text itself stays fully readable. */
+:root .report-figure--superseded .source-card { opacity: 1; filter: grayscale(.6); }
 :root .image-viewer-note { margin: 0 0 10px; border-radius: 16px; border-bottom: 1px solid color-mix(in srgb, var(--warning-text) 35%, transparent); }
 :root .image-viewer-note[hidden] { display: none; }
 @media (min-width: 1700px) { :root .report-figure--superseded .figure-superseded, :root .image-viewer-note { padding: 14px 24px; font-size: 18px; } }
@@ -1046,3 +1047,6 @@ blockquote { margin: 14px 0; padding: 18px; white-space: pre-wrap; background: v
 
 /* The footer's name never breaks in two; its links wrap instead. */
 :root .footer-brand { flex: 0 0 auto; white-space: nowrap; }
+
+/* Japanese pages use Japanese glyph shapes and punctuation before any Chinese font. */
+:root:lang(ja) { --font-body: "DM Sans", "Hiragino Sans", "Noto Sans CJK JP", "Noto Sans JP", "Yu Gothic", Meiryo, system-ui, sans-serif; }

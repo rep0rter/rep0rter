@@ -23,8 +23,11 @@ def main(base):
             errors = []
             page.on('pageerror', lambda error: errors.append(str(error)))
 
-            def sign_in(path='/write%3Flang%3Den'):
-                page.goto(f'{base}/__preview/sign-in?next={path}', wait_until='networkidle')
+            def sign_in(path='/write%3Flang%3Den', account='writer'):
+                page.goto(f'{base}/__preview/sign-in?account={account}-{width}&next={path}', wait_until='networkidle')
+
+            def expire():
+                page.evaluate("document.querySelector('#story-form [name=csrf]').value = 'stale'")
 
             def fill():
                 page.fill('#title', TITLE)
@@ -59,11 +62,17 @@ def main(base):
 
             # Expired form token: the error page leads back to a filled form.
             fill()
-            page.evaluate("document.querySelector('#story-form [name=csrf]').value = 'stale'")
-            publish()
+            expire(); publish()
             expect(page.locator('[data-draft-kept]')).to_be_visible(); no_overflow()
             page.locator('.login-actions .button-primary').click()
             expect(page.locator('#title')).to_have_value(TITLE)
+
+            # Someone else signing in on this tab never sees it, and it is gone afterwards.
+            sign_in(account='other')
+            expect(page.locator('#title')).to_have_value('')
+            sign_in()
+            expect(page.locator('#title')).to_have_value('')
+            fill(); expire(); publish()
 
             # Signing out forgets it. Another form never receives it.
             page.goto(base + '/submit?lang=en', wait_until='networkidle')
@@ -83,16 +92,30 @@ def main(base):
             sign_in()
             expect(page.locator('#title')).to_have_value('')
 
-            # Saved but not yet rebuilt, then published: never offered again.
-            fill(); page.request.get(base + '/__preview/fail-next-build'); publish()
-            expect(page.locator('.form-notice--warning')).to_be_visible()
-            sign_in()
-            expect(page.locator('#title')).to_have_value('')
+            # Saved but not yet rebuilt: no later answer to that form offers the text again.
+            def after_saving(name, follow_up):
+                sign_in(account=name); fill()
+                page.request.get(base + '/__preview/fail-next-build'); publish()
+                expect(page.locator('.form-notice--warning')).to_be_visible()
+                follow_up()
+                expect(page.locator('[data-draft-kept]:visible')).to_have_count(0)
+                sign_in(account=name)
+                expect(page.locator('#title')).to_have_value('')
+
+            def preview():
+                page.locator('#story-form button[value=preview]').click()
+                page.wait_for_load_state('networkidle')
+
+            after_saving('saved', lambda: None)
+            after_saving('previewed', preview)
+            after_saving('invalid', lambda: (page.fill('#evidence', 'not a link'), publish()))
+            after_saving('expired', lambda: (expire(), publish()))
+            after_saving('signed-out', lambda: (context.clear_cookies(), publish()))
 
             # Localised errors still mark the exact field.
             sign_in('/write%3Flang%3Dja'); fill(); page.fill('#evidence', 'not a link'); publish()
             expect(page.locator('#evidence')).to_have_attribute('aria-invalid', 'true')
-            expect(page.locator('#evidence-error')).to_contain_text('根拠リンク'); no_overflow()
+            expect(page.locator('#evidence-error')).to_contain_text('参考リンク'); no_overflow()
 
             for path in ('/no-such-page', '/posts/424242/index.zh-TW.html', '/', '/index.ja.html', '/index.ko.html'):
                 page.goto(base + path, wait_until='networkidle'); no_overflow()

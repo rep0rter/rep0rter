@@ -535,7 +535,7 @@
         if (!form.matches(forms) || event.defaultPrevented)
             return;
         keep({
-            path: pathOf(form), at: Date.now(), unpublished: false,
+            path: pathOf(form), at: Date.now(), owner: document.body.dataset.draftOwner || '', unpublished: false,
             values: Object.fromEntries(fieldsOf(form).map(field => [field.name, field.value])),
         });
     });
@@ -552,13 +552,14 @@
         }
         const form = document.querySelector(forms);
         const ownForm = form && pathOf(form) === draft.path ? form : null;
-        if (ownForm && document.querySelector('.form-notice--warning')) {
+        // The server knows whether this text was saved; only its "unpublished" makes
+        // a draft safe to offer again. Another account never receives it.
+        const { draftState, draftOwner } = document.body.dataset;
+        if (draftState === 'published' || (draftOwner && draftOwner !== draft.owner)) {
             forget();
             return;
         }
-        // Only the server saying "not published" makes a draft safe to offer again.
-        if (!draft.unpublished && (document.querySelector('[data-draft-safe]') ||
-            (ownForm && document.querySelector('.form-notice[role=alert], .story-preview')))) {
+        if (!draft.unpublished && draftState === 'unpublished') {
             draft.unpublished = true;
             keep(draft);
         }
