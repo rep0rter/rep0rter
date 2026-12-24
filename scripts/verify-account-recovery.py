@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check in a real browser that unpublished text survives, and published text never returns.
 
-  python scripts/verify-account-recovery.py http://127.0.0.1:8861
+  python scripts/verify-account-recovery.py http://127.0.0.1:8861 [width ...]
 
 Needs a running scripts/design-review/preview.py server; local previews only.
 """
@@ -13,11 +13,13 @@ from playwright.sync_api import expect, sync_playwright
 TITLE, BODY = 'Shared tool library opens', 'Volunteers catalogued forty tools for neighbours to borrow.'
 
 
-def main(base):
+def main(base, widths):
     assert urlsplit(base).hostname in ('127.0.0.1', 'localhost'), 'local previews only'
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         for width, height in ((1440, 900), (820, 1180), (390, 844), (320, 640)):
+            if widths and str(width) not in widths:
+                continue
             context = browser.new_context(viewport={'width': width, 'height': height}, locale='en-US')
             page = context.new_page()
             errors = []
@@ -83,6 +85,30 @@ def main(base):
             sign_in()
             expect(page.locator('#title')).to_have_value('')
 
+            def switch(language):
+                page.locator('.language-trigger').click()
+                page.locator(f'.language-menu [data-language={language}]').click()
+                expect(page.locator('html')).to_have_attribute('lang', language)
+
+            # Changing language after a new attempt must not reuse the earlier "not published".
+            sign_in(account='switcher'); fill(); page.fill('#evidence', 'not a link'); publish()
+            page.fill('#evidence', '')
+            # A 204 leaves the page in place, as pressing Stop does.
+            page.route('**/write', lambda route: route.fulfill(status=204) if route.request.method == 'POST' else route.continue_())
+            page.locator('#story-form button[value=publish]').click()
+            page.wait_for_timeout(300)
+            page.unroute('**/write')
+            switch('ja')
+            sign_in(account='switcher')
+            expect(page.locator('#title')).to_have_value('')
+
+            # Another person signs in from another tab, then this tab changes language.
+            fill(); context.clear_cookies(); publish()
+            expect(page.locator('[data-draft-kept]')).to_be_visible()
+            page.request.get(f'{base}/__preview/sign-in?account=visitor-{width}&next=/write')
+            switch('ja')
+            expect(page.locator('#title')).to_have_value('')
+
             # A lost response has an unknown fate, so the text is not offered again.
             fill()
             page.route('**/write', lambda route: route.abort() if route.request.method == 'POST' else route.continue_())
@@ -133,4 +159,4 @@ def main(base):
 
 
 if __name__ == '__main__':
-    main(sys.argv[1].rstrip('/'))
+    main(sys.argv[1].rstrip('/'), sys.argv[2:])

@@ -207,9 +207,11 @@ def create_app(cfg: Config | None = None) -> Flask:
                 identity = URLSafeTimedSerializer(
                     cfg.web_secret_key, salt='story-submission' if request.path == '/write' else 'project-submission',
                 ).loads(request.form.get('submission_token', ''))
-                saved = store().conn.execute('SELECT 1 FROM project_submissions WHERE event_id=?',
+                saved = store().conn.execute('SELECT account_id FROM project_submissions WHERE event_id=?',
                                              (f"project:{identity['id']}",)).fetchone()
                 context['draft_state'] = 'published' if saved else 'unpublished'
+                # Without a sign-in the form itself is the evidence; otherwise it must be this account's.
+                context['draft_saved'] = bool(saved and (not owner or saved['account_id'] == owner['id']))
             except (BadSignature, KeyError, TypeError, HTTPException, sqlite3.Error):
                 pass  # Unknown: the browser never offers the text again.
         return context
@@ -262,7 +264,7 @@ def create_app(cfg: Config | None = None) -> Flask:
                 else 'expired' if status in (400, 403) and account_path and request.method == 'POST' else 'refused')
         owner = account() if account_path and status < 500 and cfg.google_login_enabled else None
         draft = draft_context(owner) if kind == 'expired' and form else {}
-        if draft.get('draft_state') == 'published':
+        if draft.get('draft_saved'):
             kind = 'saved'
         if kind == 'missing' and request.path.startswith('/projects/'):
             kind = 'missing_project'

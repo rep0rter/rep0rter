@@ -234,6 +234,9 @@
         document.body.className = page.body.className;
         document.body.dataset.accountLanguageError = page.body.dataset.accountLanguageError || '';
         document.body.dataset.accountFixField = page.body.dataset.accountFixField || '';
+        // The new page's own answer: an old one may be about an earlier attempt or person.
+        document.body.dataset.draftOwner = page.body.dataset.draftOwner || '';
+        document.body.dataset.draftState = page.body.dataset.draftState || '';
         root.lang = page.documentElement.lang;
         document.title = page.title;
         history.replaceState(history.state, '', url);

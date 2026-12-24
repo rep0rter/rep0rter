@@ -149,6 +149,12 @@ def test_only_text_that_was_not_saved_is_safe_to_offer_again(web, monkeypatch, p
     assert page.h1.text == PAGE_COPY['ja']['saved'][0] and not page.select('[data-draft-kept]')
     signed_out = web[0].test_client().post(path, data=unsent)
     assert signed_out.status_code == 401 and body(signed_out)['data-draft-state'] == 'published'
+    assert PAGE_COPY['en']['saved'][0] in signed_out.text and 'before p' not in signed_out.text
+    # Someone else's token is not described as this person's own saved post.
+    other, _ = login(web, monkeypatch, claims={'sub': 'someone-else'})
+    foreign = other.post(path, data=dict(unsent, csrf=fields(other.get(path))['csrf']))
+    assert foreign.status_code == 403 and body(foreign)['data-draft-state'] == 'published'
+    assert BeautifulSoup(foreign.text, 'html.parser').h1.text == PAGE_COPY['en']['expired'][0]
     with Store(web[1].db_path) as store:
         assert store.conn.execute('SELECT COUNT(*) FROM posts').fetchone()[0] == 1
 
