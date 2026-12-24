@@ -1023,3 +1023,26 @@ blockquote { margin: 14px 0; padding: 18px; white-space: pre-wrap; background: v
 @media (min-width: 2200px) {
   .account-page .projects-empty-action .button { min-height: 60px; padding: 14px 28px; font-size: 19px; }
 }
+
+/* Tablets: every masthead control names itself, as it already does on phones and desktops. */
+@media (min-width: 641px) and (max-width: 1100px) {
+  :root .masthead :is(.masthead-links .write-story-link, .preference-trigger) { width: auto; min-width: 44px; padding: 0 13px; gap: 6px; }
+  :root .masthead :is(.masthead-link-short, .language-trigger > span) { display: inline; font-size: 13px; font-weight: 600; line-height: 1.2; white-space: nowrap; }
+  :root .sign-in-link:not([data-signed-in]) .short-signed-in, :root .sign-in-link[data-signed-in] .short-signed-out { display: none; }
+}
+/* Tablets: a full-width card shows its report image beside the copy, large enough to read. */
+@media (min-width: 700px) and (max-width: 1099px) {
+  :root .reading-layout:not(.reading-layout--detail) :is(.story-card--featured, .story-grid--single > .story-card, .story-grid[data-visible="1"] > .story-card) .story-content { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 42%); align-items: start; gap: 28px; }
+  :root .reading-layout:not(.reading-layout--detail) :is(.story-card--featured, .story-grid--single > .story-card, .story-grid[data-visible="1"] > .story-card) .report-figure { width: 100%; margin-top: 6px; }
+}
+
+/* The band that hides stories passing under the masthead fades out at its sides and
+   foot, so it never shows as a pale rectangle against the ambient background. */
+:root body:not(.withdrawal-page) > .site-header { background: none; }
+:root body:not(.withdrawal-page) > .site-header::before { content: ""; position: absolute; z-index: -1; inset: 0 -12px; background: var(--canvas); pointer-events: none; mask: linear-gradient(to right, transparent, #000 12px, #000 calc(100% - 12px), transparent) intersect, linear-gradient(#000 calc(100% - 16px), transparent); }
+/* Phone account pages scroll their masthead away, so nothing passes under it. */
+@media (max-width: 640px) { :root .account-page > .site-header::before { display: none; } }
+@media (forced-colors: active) { :root body > .site-header::before { display: none; } }
+
+/* The footer's name never breaks in two; its links wrap instead. */
+:root .footer-brand { flex: 0 0 auto; white-space: nowrap; }

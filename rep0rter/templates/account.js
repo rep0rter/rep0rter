@@ -221,7 +221,8 @@
 (() => {
     let request = null;
     document.addEventListener('click', event => {
-        if (!document.body.classList.contains('account-page'))
+        // Error pages have no draft to carry over; their language links simply navigate.
+        if (!document.body.classList.contains('account-page') || document.body.classList.contains('error-page'))
             return;
         const link = event.target?.closest('a[data-language]');
         if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
@@ -327,21 +328,6 @@
         }
         catch { /* Feedback is optional when storage is blocked. */ }
     };
-    // Server messages are English-only; map each to the field that caused it.
-    const FIELD_ERRORS = [
-        [/^Headline|^Project name|^The headline template/, 'title'],
-        [/^What happened|^Description/, 'description'],
-        [/^Public display name/, 'author'],
-        [/^How to take part/, 'take_part'],
-        [/^Original text/, 'original'],
-        [/evidence link|^Evidence links/i, 'evidence'],
-        [/hashtag/i, 'hashtags'],
-        [/^Choose the date/, 'event_date'],
-        [/^Enter a valid public project URL/, 'url'],
-        [/^Enter a GitHub repository|^Enter a public HTTPS RSS/, 'source_url'],
-        [/^The summary template|^Templates support/, 'summary_template'],
-        [/^Confirm that/, 'owner_confirmed'],
-    ];
     const markFieldError = () => {
         const notice = document.querySelector('.account-page main > .form-notice[role=alert]');
         const form = document.querySelector('.project-form form');
@@ -349,7 +335,8 @@
             return;
         const text = notice.querySelector('p') || notice;
         const message = text.textContent?.trim() || '';
-        const name = FIELD_ERRORS.find(([pattern]) => pattern.test(message))?.[1];
+        // The server names the field, so this works in every interface language.
+        const name = notice.dataset.errorField;
         const field = name ? form.querySelector(`[name="${name}"]`) : null;
         if (!field)
             return;
@@ -452,7 +439,7 @@
         });
     });
     const readerPage = () => {
-        if (document.body.classList.contains('account-page'))
+        if (document.body.classList.contains('account-page') && !document.body.classList.contains('error-page'))
             return;
         try {
             const entry = document.querySelector('[data-sign-in]');
@@ -506,4 +493,107 @@
     else
         ready();
     document.addEventListener('rep0rter:language-applied', markFieldError);
+})();
+// A story or project whose session ran out while it was being sent is kept in
+// this tab only, and offered back when its form opens again.
+(() => {
+    const key = 'rep0rter-draft';
+    const lifetime = 3_600_000;
+    // Never keep tokens, consent or a name that may belong to another account.
+    const excluded = ['csrf', 'ui_language', 'submission_token', 'owner_confirmed', 'author'];
+    const forms = '#story-form, #project-form';
+    let restored = false;
+    const pathOf = (form) => new URL(form.getAttribute('action') || location.href, location.href).pathname;
+    const fieldsOf = (form) => [...form.querySelectorAll('input[name],textarea[name],select[name]')].filter(field => !excluded.includes(field.name));
+    const forget = () => { try {
+        sessionStorage.removeItem(key);
+    }
+    catch { /* Nothing was kept. */ } };
+    const keep = (draft) => { try {
+        sessionStorage.setItem(key, JSON.stringify(draft));
+    }
+    catch { /* Keeping a draft is optional. */ } };
+    const read = () => {
+        try {
+            const draft = JSON.parse(sessionStorage.getItem(key) || 'null');
+            if (!draft || !draft.values || Date.now() - draft.at > lifetime) {
+                forget();
+                return null;
+            }
+            return draft;
+        }
+        catch {
+            return null;
+        }
+    };
+    document.addEventListener('submit', event => {
+        const form = event.target;
+        if (form.matches('[data-logout-form]')) {
+            forget();
+            return;
+        }
+        if (!form.matches(forms) || event.defaultPrevented)
+            return;
+        keep({
+            path: pathOf(form), at: Date.now(), unpublished: false,
+            values: Object.fromEntries(fieldsOf(form).map(field => [field.name, field.value])),
+        });
+    });
+    const sync = () => {
+        const draft = read();
+        if (!draft)
+            return;
+        if (!document.body.classList.contains('account-page')) {
+            // Reaching a reader page means the story went out, or its fate is unknown:
+            // offering it again could publish it twice.
+            if (!draft.unpublished)
+                forget();
+            return;
+        }
+        const form = document.querySelector(forms);
+        const ownForm = form && pathOf(form) === draft.path ? form : null;
+        if (ownForm && document.querySelector('.form-notice--warning')) {
+            forget();
+            return;
+        }
+        // Only the server saying "not published" makes a draft safe to offer again.
+        if (!draft.unpublished && (document.querySelector('[data-draft-safe]') ||
+            (ownForm && document.querySelector('.form-notice[role=alert], .story-preview')))) {
+            draft.unpublished = true;
+            keep(draft);
+        }
+        if (!draft.unpublished)
+            return;
+        document.querySelectorAll('[data-draft-kept]').forEach(note => { note.hidden = note.dataset.draftKept !== draft.path; });
+        const notice = document.querySelector('[data-draft-notice]');
+        if (!ownForm || !notice)
+            return;
+        const fields = fieldsOf(ownForm);
+        const blank = ['title', 'description'].every(name => !fields.find(field => field.name === name)?.value);
+        if (blank && (draft.values.title || draft.values.description)) {
+            fields.forEach(field => { const value = draft.values[field.name]; if (value)
+                field.value = value; });
+            restored = true;
+        }
+        notice.hidden = !restored;
+    };
+    document.addEventListener('click', event => {
+        if (!event.target?.closest('[data-draft-discard]'))
+            return;
+        const form = document.querySelector(forms);
+        forget();
+        restored = false;
+        if (form)
+            fieldsOf(form).forEach(field => { if (field instanceof HTMLSelectElement)
+                field.selectedIndex = 0;
+            else
+                field.value = ''; });
+        document.querySelectorAll('[data-draft-notice]').forEach(notice => { notice.hidden = true; });
+        form?.querySelector('input:not([type=hidden])')?.focus();
+    });
+    if (document.readyState === 'loading')
+        document.addEventListener('DOMContentLoaded', sync, { once: true });
+    else
+        sync();
+    document.addEventListener('rep0rter:language-applied', sync);
 })();

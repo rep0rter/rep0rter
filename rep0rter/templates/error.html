@@ -1,0 +1,15 @@
+{% extends '_account_base.html' %}
+{% block page_title %}{{ page_copy.title }}{% endblock %}
+{% block body_class %}login-page error-page{% endblock %}
+{% block introduction %}{% endblock %}
+{% block content %}
+<section class="login-card" aria-labelledby="error-title">
+  <h1 id="error-title">{{ page_copy.title }}</h1>
+  <p class="login-intro">{{ page_copy.body }}</p>
+  {% if draft_form %}<p class="draft-kept" data-draft-kept="{{ draft_form }}" data-draft-safe hidden>{{ ui.icon('check') }}<span>{{ error_copy.draft_kept }}</span></p>{% endif %}
+  <div class="login-actions">
+    {% if next_step %}<a class="button button-primary" href="{{ next_step.href }}">{{ next_step.label }} {{ ui.icon('arrow') }}</a>{% endif %}
+    <a class="button {{ 'button-secondary' if next_step else 'button-primary' }}" href="{{ home }}">{{ ui.icon('back') }} {{ copy.back_home }}</a>
+  </div>
+</section>
+{% endblock %}

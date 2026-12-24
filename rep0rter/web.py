@@ -10,7 +10,7 @@ import sqlite3
 import re
 import secrets
 import time
-from urllib.parse import unquote, urlencode, urlsplit
+from urllib.parse import quote, unquote, urlencode, urlsplit
 import uuid
 
 from authlib.integrations.base_client.errors import OAuthError
@@ -19,10 +19,12 @@ from flask import Flask, abort, g, redirect, render_template, request, session, 
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from joserfc.errors import JoseError as JOSEValidationError
 from requests import RequestException
+from werkzeug.exceptions import HTTPException
 
 from .config import Config, load_config
 from .i18n import COPY, LANGUAGES, page_name
 from .account_copy import ACCOUNT_COPY
+from .account_errors import PAGE_COPY, explain
 from . import community, hashtags, projects, project_automation
 from .publishers import site
 from .store import Store
@@ -102,6 +104,8 @@ def create_app(cfg: Config | None = None) -> Flask:
                 db.conn.execute('DELETE FROM project_sessions WHERE token_hash=?', (_hash(session['login_token']),))
 
     def ui_language():
+        if 'error_language' in g:
+            return g.error_language
         value = request.values.get('ui_language') or request.args.get('lang') or session.get('ui_language', 'en')
         return {'ZH': 'zh-TW', 'EN': 'en', 'JA': 'ja', 'KO': 'ko'}.get(value, value) if value in (*LANGUAGES, 'ZH', 'EN', 'JA', 'KO') else 'en'
 
@@ -147,11 +151,13 @@ def create_app(cfg: Config | None = None) -> Flask:
     @app.context_processor
     def account_ui():
         language = ui_language()
-        if cfg.google_login_enabled:
+        # A missing page must not hand every crawler a session cookie.
+        if cfg.google_login_enabled and 'error_language' not in g:
             session['ui_language'] = language
         return {'copy': COPY[language], 'account_language': language,
                 'account_copy': ACCOUNT_COPY[language], 'languages': LANGUAGES,
-                'account_page_name': account_page_name, 'branding': branding}
+                'account_page_name': account_page_name, 'branding': branding,
+                'error_copy': PAGE_COPY[language], 'explain': lambda error: explain(error, language)}
 
 
     def sign_in_page(*, error=None, status=200, destination='/auth/return', values=None):
@@ -203,6 +209,49 @@ def create_app(cfg: Config | None = None) -> Flask:
             languages=LANGUAGES, csrf=csrf_token() if cfg.google_login_enabled else '',
             submission_token=token, saved_post=saved_post, preview=preview,
         ), status
+
+    def error_language():
+        # The rejected body may be unreadable (413), so only the URL and session are consulted.
+        edition = re.search(r'/index\.(zh-TW|ja|ko)\.html$', request.path)
+        value = request.args.get('lang') or (edition[1] if edition else session.get('ui_language', 'en'))
+        return value if value in LANGUAGES else 'en'
+
+    @app.errorhandler(HTTPException)
+    def error_page(exc):
+        status = exc.code or 500
+        suffix = Path(request.path).suffix.lower()
+        # Missing images, scripts and feeds keep their small plain response.
+        if exc.response is not None or status < 400 or (suffix and suffix != '.html'):
+            return exc
+        language = g.error_language = error_language()
+        form = request.path if request.path in ('/write', '/submit') else ''
+        account_path = bool(form) or request.path.startswith(('/auth/', '/projects'))
+        kind = ('failed' if status >= 500 else 'missing' if status in (404, 405) else 'too_large' if status == 413
+                else 'expired' if status in (400, 403) and account_path and request.method == 'POST' else 'refused')
+        texts = PAGE_COPY[language]
+        query = '?' + urlencode({'lang': language})
+        next_step = None
+        if kind == 'expired':
+            sign_in_step = request.path.startswith('/auth/')
+            target = '/auth/sign-in' if sign_in_step else '/' + quote(request.path.lstrip('/'), safe='/')
+            next_step = {'href': target + query, 'label': texts['sign_in_again' if sign_in_step else 'reopen']}
+        elif status == 404 and request.path.startswith('/projects/'):
+            next_step = {'href': '/projects' + query, 'label': COPY[language]['login_projects']}
+
+        def same_page(lang):
+            if account_path:
+                return account_page_name(lang)
+            # One leading slash: the path is echoed into a link and must stay on this site.
+            return '/' + quote(request.path.lstrip('/'), safe='/') + '?' + urlencode({'lang': lang})
+
+        page = render_template('error.html', cfg=cfg, page_copy={'title': texts[kind][0], 'body': texts[kind][1]},
+                               next_step=next_step,
+                               owner=account() if account_path and status < 500 and cfg.google_login_enabled else None,
+                               home='/' + (page_name(language) if language != 'en' else ''),
+                               draft_form=form if kind == 'expired' else '', account_page_name=same_page)
+        # Keep protocol headers such as Allow and Retry-After.
+        headers = [(key, value) for key, value in exc.get_headers() if key.lower() not in ('content-type', 'content-length')]
+        return page, status, headers
 
     @app.after_request
     def security_headers(response):

@@ -4,7 +4,8 @@
 {% block heading %}{{ account_copy.post_project }}{% endblock %}
 {% block navigation %}<a href="/?lang={{ account_language }}">{{ ui.icon('back') }}<span>{{ account_copy.back_feed }}</span></a><a href="/write?lang={{ account_language }}">{{ ui.icon('chat') }}<span>{{ account_copy.write_title }}</span></a><a href="/projects?lang={{ account_language }}">{{ ui.icon('rss') }}<span>{{ account_copy.manage_news }}</span></a>{% endblock %}
 {% block content %}
-  {% if error %}<div class="form-notice{% if saved_post %} form-notice--warning{% endif %}" role="alert"><p>{{ error }}</p>{% if saved_post %}<button type="submit" form="project-form" name="action" value="publish" data-busy-label="{{ account_copy.busy_publish }}">{{ account_copy.retry_project }}</button>{% endif %}</div>{% endif %}
+  {% if error %}<div class="form-notice{% if saved_post %} form-notice--warning{% endif %}" role="alert"{% if explain(error).field %} data-error-field="{{ explain(error).field }}"{% endif %}><p>{{ explain(error).text }}</p>{% if saved_post %}<button type="submit" form="project-form" name="action" value="publish" data-busy-label="{{ account_copy.busy_publish }}">{{ account_copy.retry_project }}</button>{% endif %}</div>{% endif %}
+  {% if not error and not preview %}<div class="form-notice draft-notice" role="status" data-draft-notice hidden><p>{{ error_copy.draft_restored }}</p><button type="button" class="quiet-button" data-draft-discard>{{ error_copy.draft_discard }}</button></div>{% endif %}
   <article class="project-form">
     <form action="{{ url_for('publish') }}" method="post" id="project-form">
       <input type="hidden" name="ui_language" value="{{ account_language }}"><input type="hidden" name="csrf" value="{{ csrf }}">
