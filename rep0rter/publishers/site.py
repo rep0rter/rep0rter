@@ -305,7 +305,11 @@ def _build(store: Store, cfg: Config, limit: int = 300) -> Path:
             for tag in item['hashtags']:
                 tagged.setdefault(tag, []).append(item)
         for source_path, source_items in sources.items():
-            render_page(language, source_items, source_path + page_name(language), "../../", source_items[0]["source_label"])
+            # Match the localized source name the cards link with.
+            container = source_items[0]["container"]
+            source_title = (COPY[language]["community_submissions"] if container and container.source == "project"
+                            else source_items[0]["source_label"])
+            render_page(language, source_items, source_path + page_name(language), "../../", source_title)
         for tag, tag_items in tagged.items():
             render_page(language, tag_items, hashtags.path(tag) + page_name(language), '../../', '#' + tag, tag=tag)
         root_outputs.append((language, localized[:limit]))

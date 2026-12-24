@@ -160,6 +160,9 @@ def submit(action_value, fill, stall_post=False, arm=None, novalidate=False):
         if stall_post:
             page.route(re.compile(r".*/(write|submit|projects)(\?.*)?$"),
                        lambda route: None if route.request.method == "POST" else route.continue_())
+            # Settle at the bottom first: a click that has to scroll lands in varying places.
+            page.evaluate("scrollTo({top: 1e9, behavior: 'instant'})")
+            page.wait_for_timeout(300)
             page.locator(f'button[value="{action_value}"], form button[type=submit]:not([value])').last.click(no_wait_after=True)
             page.wait_for_timeout(600)
             page.raw_screenshot = True
@@ -261,7 +264,7 @@ STATES = [
     ("write-session-expired", "base", "/__preview/sign-in?next=/write%3Flang%3Den", expired_session, {}),
     ("write-draft-resumed", "base", "/__preview/sign-in?next=/write%3Flang%3Den", resumed_draft, {}),
     ("write-error-zh-TW", "base", "/__preview/sign-in?next=/write%3Flang%3Dzh-TW",
-     submit("publish", lambda p: fill_story(p, evidence="not a link")), {}),
+     lambda p: (submit("publish", lambda q: fill_story(q, evidence="not a link"))(p), scroll_to("#evidence")(p)), {}),
     ("projects-error-ja", "base", "/__preview/sign-in?next=/projects%3Flang%3Dja",
      submit("save", lambda p: (fill_news(p, source="https://example.org/not-a-feed"), p.check("input[name=owner_confirmed]"))), {}),
     # Mutating states last: each publishes into the local preview database.

@@ -856,8 +856,8 @@ blockquote { margin: 14px 0; padding: 18px; white-space: pre-wrap; background: v
 @media (min-width: 2200px) {
   :root .reading-layout:not(.reading-layout--detail) .story-grid:not(.story-timeline .story-grid) > .story-card { grid-column: span 2; }
   :root .reading-layout:not(.reading-layout--detail) .story-grid:not(.story-timeline .story-grid) > .story-card--featured,
-  :root .reading-layout:not(.reading-layout--detail) .story-grid--single > .story-card,
-  :root .reading-layout:not(.reading-layout--detail) .story-grid[data-visible="1"] > .story-card { grid-column: 1 / -1; }
+  :root .reading-layout:not(.reading-layout--detail) .story-grid--single:not(.story-timeline .story-grid) > .story-card,
+  :root .reading-layout:not(.reading-layout--detail) .story-grid[data-visible="1"]:not(.story-timeline .story-grid) > .story-card { grid-column: 1 / -1; }
   /* Lead plus 3k+2 cards, or 3k+2 cards without a lead: the last two share the row. */
   :root .reading-layout:not(.reading-layout--detail) .story-grid:not(.story-timeline .story-grid) > .story-card--featured:first-child:nth-last-child(3n) ~ .story-card:nth-last-child(-n+2),
   :root .reading-layout:not(.reading-layout--detail) .story-grid:not(.story-timeline .story-grid) > .story-card:first-child:not(.story-card--featured):nth-last-child(3n+2),

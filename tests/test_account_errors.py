@@ -118,3 +118,12 @@ def test_only_a_refused_submission_marks_its_draft_as_unpublished(web):
     assert refused.status_code == 401 and 'data-draft-safe' in refused.text
     assert 'data-draft-safe' not in client.get('/write').text
     assert 'data-draft-safe' not in client.get('/auth/sign-in?destination=/write').text
+
+
+def test_community_source_page_uses_the_name_its_cards_link_with(web, monkeypatch):
+    client, _ = login(web, monkeypatch)
+    assert client.post('/submit', data=post_form(client)).status_code == 303
+    home = BeautifulSoup(client.get('/index.ja.html').text, 'html.parser')
+    link = home.select_one('.story-card .channel')
+    page = BeautifulSoup(client.get('/' + link['href']).text, 'html.parser')
+    assert page.h1.text == link.text.strip() == 'コミュニティからの投稿'
