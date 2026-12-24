@@ -11,6 +11,7 @@ publish fictional community posts into that preview database.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 from pathlib import Path
@@ -22,7 +23,8 @@ SIZES = {"desktop": dict(viewport={"width": 2560, "height": 1440}, device_scale_
          "mobile": dict(viewport={"width": 390, "height": 844}, device_scale_factor=2,
                         is_mobile=True, has_touch=True)}
 # Optional extra size for before/after comparisons; blind review sets keep SIZES.
-EXTRA_SIZES = {"laptop": dict(viewport={"width": 1440, "height": 900}, device_scale_factor=1)}
+EXTRA_SIZES = {"laptop": dict(viewport={"width": 1440, "height": 900}, device_scale_factor=1),
+               "tablet": dict(viewport={"width": 820, "height": 1180}, device_scale_factor=1, has_touch=True)}
 
 STORY = {"title": "Neighbourhood repair café publishes its first parts inventory",
          "description": "Volunteers at the Daan repair café catalogued 230 spare parts and published the list as a shared spreadsheet so other repair groups can trade components.",
@@ -170,6 +172,28 @@ def submit(action_value, fill, stall_post=False, arm=None, novalidate=False):
     return run
 
 
+def expired_form(page):
+    # What a form left open past its session's CSRF token does on submit.
+    fill_story(page)
+    page.evaluate("document.querySelector('#story-form [name=csrf]').value = 'stale'")
+    page.locator('#story-form button[value="publish"]').click()
+    page.wait_for_load_state("networkidle")
+
+
+def expired_session(page):
+    fill_story(page)
+    page.context.clear_cookies()
+    page.locator('#story-form button[value="publish"]').click()
+    page.wait_for_load_state("networkidle")
+
+
+def resumed_draft(page):
+    # Signing in again after the session expired mid-publish.
+    expired_session(page)
+    origin = "{0.scheme}://{0.netloc}".format(urlsplit(page.url))
+    page.goto(origin + "/__preview/sign-in?next=/write%3Flang%3Den", wait_until="networkidle")
+
+
 # (id, server, path, setup, options)
 STATES = [
     ("home-en", "base", "/", None, {}),
@@ -230,6 +254,16 @@ STATES = [
      submit("preview", lambda p: (fill_news(p), p.check("input[name=owner_confirmed]"))), {}),
     ("projects-error", "base", "/__preview/sign-in?next=/projects%3Flang%3Den",
      submit("save", lambda p: (fill_news(p, source="https://example.org/not-a-feed"), p.check("input[name=owner_confirmed]"))), {}),
+    ("not-found", "base", "/no-such-page", None, {}),
+    ("not-found-zh-TW", "base", "/posts/424242/index.zh-TW.html", None, {}),
+    ("project-not-found", "base", "/__preview/sign-in?next=/projects/unknown%3Flang%3Den", None, {}),
+    ("write-form-expired", "base", "/__preview/sign-in?next=/write%3Flang%3Den", expired_form, {}),
+    ("write-session-expired", "base", "/__preview/sign-in?next=/write%3Flang%3Den", expired_session, {}),
+    ("write-draft-resumed", "base", "/__preview/sign-in?next=/write%3Flang%3Den", resumed_draft, {}),
+    ("write-error-zh-TW", "base", "/__preview/sign-in?next=/write%3Flang%3Dzh-TW",
+     submit("publish", lambda p: fill_story(p, evidence="not a link")), {}),
+    ("projects-error-ja", "base", "/__preview/sign-in?next=/projects%3Flang%3Dja",
+     submit("save", lambda p: (fill_news(p, source="https://example.org/not-a-feed"), p.check("input[name=owner_confirmed]"))), {}),
     # Mutating states last: each publishes into the local preview database.
     ("write-saved-build-failed", "base", "/__preview/sign-in?next=/write%3Flang%3Den",
      submit("publish", fill_story, arm="/__preview/fail-next-build"), {}),
@@ -253,6 +287,8 @@ def capture(servers, out: Path, only=None, sizes=SIZES):
                                               locale="en-US", timezone_id="Asia/Taipei")
                 if not options.get("entrance"):
                     context.add_init_script("try { localStorage.setItem('rep0rter-brand-dismissed', '1') } catch (e) {}")
+                if os.environ.get("PREVIEW_NOW"):
+                    context.clock.set_system_time(float(os.environ["PREVIEW_NOW"]) * 1000)
                 page = context.new_page()
                 errors = []
                 page.on("pageerror", lambda error: errors.append(str(error)))
@@ -294,7 +330,7 @@ def main():
     parser.add_argument("--disabled", required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--only", nargs="*")
-    parser.add_argument("--laptop", action="store_true", help="also capture 1440x900 (not part of blind review sets)")
+    parser.add_argument("--laptop", action="store_true", help="also capture 1440x900 and 820x1180 (not part of blind review sets)")
     args = parser.parse_args()
     servers = {"base": args.base.rstrip("/"), "empty": args.empty.rstrip("/"), "disabled": args.disabled.rstrip("/")}
     for url in servers.values():

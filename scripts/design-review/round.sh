@@ -2,11 +2,12 @@
 # Seed fresh fictional previews for one checkout, serve them locally, capture
 # every state, then stop the servers.
 #   scripts/design-review/round.sh <checkout> <first-port> <output-dir>
+# PREVIEW_NOW=<epoch> pins the preview clock for like-for-like before/after sets.
 # Uses ports <first-port> (site), +1 (empty site), +2 (login disabled).
 set -euo pipefail
 checkout=$(cd "$1" && pwd); port=$2; out=$3
 tools=$(cd "$(dirname "$0")" && pwd)
-python=${PYTHON:-$tools/../../.venv/bin/python}
+python=${PYTHON:-$(git -C "$tools" worktree list --porcelain | sed -n "1s/^worktree //p")/.venv/bin/python}
 work=$(mktemp -d /tmp/design-review-XXXXXX)
 export PYTHONPATH=$checkout
 "$python" "$tools/preview.py" seed --data "$work/site" --port "$port"

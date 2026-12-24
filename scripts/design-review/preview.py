@@ -19,8 +19,25 @@ import sys
 import time
 from pathlib import Path
 
-NOW = time.time()
+# PREVIEW_NOW pins the preview clock, so before/after captures show the same dates.
+_STARTED = time.time()
+NOW = float(os.environ.get("PREVIEW_NOW") or _STARTED)
 HOUR = 3600
+
+
+def pin_clock() -> None:
+    if not os.environ.get("PREVIEW_NOW"):
+        return
+    import datetime as real
+    from rep0rter.publishers import site
+    clock = time.time
+    time.time = lambda: NOW + clock() - _STARTED
+
+    class PinnedDatetime(real.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls.fromtimestamp(time.time(), tz)
+    site.datetime = PinnedDatetime
 
 # (source, container, author, hours ago, original text, extra meta, {lang: (headline, summary)})
 STORIES = [
@@ -296,6 +313,7 @@ def main():
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--port", type=int, default=8811)
     args = parser.parse_args()
+    pin_clock()
     if args.command == "serve":
         serve(args.data, args.port)
     else:
