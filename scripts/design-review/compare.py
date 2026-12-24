@@ -51,7 +51,7 @@ def sheet(before: Path, after: Path, state: str, out: Path) -> tuple[str, float]
             canvas.paste(image, (left, top + LABEL))
             left += image.width + GAP
         top += max(image.height for _, image in row) + LABEL + GAP
-    canvas.save(out / f"{state}.webp", quality=80, method=4)
+    canvas.save(out / f"{state}.webp", quality=68, method=6)
     return state, changed
 
 
