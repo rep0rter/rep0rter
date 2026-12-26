@@ -141,3 +141,10 @@
   .account-page .project-form .owner-confirmation { font-size: 18px; }
   .account-page .project-form > p, .account-page .form-notice, .account-page .project-preview { font-size: 21px; }
 }
+
+/* A kept draft: a quiet note on the way back, a clear notice once it is filled in. */
+.account-page .draft-notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; }
+.account-page .draft-notice p { flex: 1 1 320px; max-width: 68ch; margin: 0; }
+.account-page .draft-notice button { flex: 0 0 auto; margin: 0; }
+.account-page [data-draft-notice][hidden], .account-page [data-draft-discard][hidden] { display: none; }
+@media (min-width: 2200px) { .account-page:not(.login-page) > main > .draft-notice[hidden] + * { margin-top: 48px; } }

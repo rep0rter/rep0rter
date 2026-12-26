@@ -8,6 +8,10 @@ sizes:
 | `desktop` | 2560 × 1440 (1440p) | 1 |
 | `mobile` | 390 × 844 | 2 (touch, mobile UA metrics) |
 
+Before/after comparisons (`LAPTOP=1`) also capture `laptop` (1440 × 900) and
+`tablet` (820 × 1180, touch). `PREVIEW_NOW=<epoch>` pins the preview and browser
+clocks so two versions show the same dates.
+
 Screenshots are viewport captures, not full-page captures; long pages have
 separate scrolled states. Light appearance unless the state says dark.
 
@@ -84,6 +88,39 @@ suppressed (its own "dismissed" flag) except in `home-entrance`.
 | `projects-error` | `/projects` | Validation failure |
 | `projects-saved` | `/projects/<id>` | Saved notice with project list |
 
+| `write-error-zh-TW` | `/write` | Server validation failure, 繁體中文 interface |
+| `projects-error-ja` | `/projects` | Validation failure, 日本語 interface |
+
+## Errors and recovery
+
+| ID | Page | State |
+|---|---|---|
+| `not-found` | Any address | No such page |
+| `not-found-zh-TW` | Story address | No such story, 繁體中文 edition |
+| `project-not-found` | `/projects/<id>` | Signed in; the project is missing or belongs to someone else |
+| `write-form-expired` | `/write` | Published from a form whose security token expired |
+| `write-session-expired` | `/write` | Published after the sign-in expired |
+| `write-draft-resumed` | `/write` | Signed in again after that; the form reopens |
+| `write-account-changed` | `/write` | Another account signed in from another tab, then the language changed |
+| `submit-account-changed` | `/submit` | The same on the project form |
+| `write-published-elsewhere` | `/write` | Previewed here, published from another tab, form opened again |
+| `write-draft-cleared` | `/write` | A refilled form after "Clear the form", scrolled to name and consent |
+| `write-saved-language` | `/write` | Saved but the feed could not refresh, then the language changed |
+| `not-found-reader-zh` | Story address with `?lang=ZH` | No such story, using a reader page's language code |
+| `projects-headline-template-error` | `/projects` | Unsupported variable in the headline template only |
+
+## Who sees what
+
+| Role | Pages |
+|---|---|
+| Reader, signed out | Every reader page, `/ppt`, sign-in, error pages |
+| Contributor, signed in | Also `/write`, `/submit`, `/projects`, account card, sign-out |
+| Project owner | Also their own `/projects/<id>`; anyone else's is a missing page |
+| Operator | No web interface; the command line and `/healthz` (JSON) only |
+
+rep0rter is a responsive website. It has no native app; Telegram, Threads and
+RSS receive text and report images rather than an interface.
+
 ## New interface
 
 From brief v2 round 1 to round 2 the new interface sat behind a local flag and
@@ -107,7 +144,6 @@ same sizes, read-only, and reused unchanged in every round of that version.
 
 ## Excluded
 
-- Static-file 404 responses: produced by the production Worker as plain text and
-  out of scope for template work.
+- Missing images, scripts and feeds: a short plain response, never seen as a page.
 - Real Google OAuth screens: hosted by Google; the preview never presses the
   Google button.

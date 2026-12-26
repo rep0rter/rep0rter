@@ -4,10 +4,10 @@
 {% block heading %}{{ account_copy.project_news }}{% endblock %}
 {% block navigation %}<a href="/?lang={{ account_language }}">{{ ui.icon('back') }}<span>{{ account_copy.back_feed }}</span></a><a href="/submit?lang={{ account_language }}">{{ ui.icon('chat') }}<span>{{ account_copy.post_project }}</span></a>{% if project_id %}<a href="/projects?lang={{ account_language }}">{{ ui.icon('spark') }}<span>{{ account_copy.add_project }}</span></a>{% endif %}{% endblock %}
 {% block content %}
-  {% if error %}<p class="form-notice" role="alert">{{ error }}</p>{% endif %}
+  {% if error %}<p class="form-notice" role="alert"{% if explain(error).field %} data-error-field="{{ explain(error).field }}"{% endif %}>{{ explain(error).text }}</p>{% endif %}
   {% if saved_notice %}<p class="form-notice" role="status">{{ account_copy.saved }} {{ account_copy.auto_enabled if values.get('enabled') else account_copy.auto_paused }}</p>{% endif %}
   {% if projects %}<section aria-label="{{ account_copy.your_projects }}"><h2>{{ account_copy.your_projects }}</h2><ul class="project-list">
-  {% for project in projects %}<li><a href="{{ url_for('managed_project', project_id=project.id, lang=account_language) }}">{{ project.title }}</a><span>{{ account_copy.auto_every.format(hours=project.interval_hours) if project.enabled else account_copy.paused }}</span>{% if project.last_error %}<p class="form-help">{{ project.last_error }}</p>{% endif %}</li>{% endfor %}
+  {% for project in projects %}<li><a href="{{ url_for('managed_project', project_id=project.id, lang=account_language) }}">{{ project.title }}</a><span>{{ account_copy.auto_every.format(hours=project.interval_hours) if project.enabled else account_copy.paused }}</span>{% if project.last_error %}<p class="form-help">{{ explain(project.last_error).text }}</p>{% endif %}</li>{% endfor %}
   </ul></section>
   {% elif not project_id and not preview and not error %}
   {# First visit: say there are no projects yet and point to the one next step. #}

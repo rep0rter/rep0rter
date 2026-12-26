@@ -2,6 +2,7 @@
 # Seed fresh fictional previews for one checkout, serve them locally, capture
 # every state, then stop the servers.
 #   scripts/design-review/round.sh <checkout> <first-port> <output-dir>
+# PREVIEW_NOW=<epoch> pins the preview clock for like-for-like before/after sets.
 # Uses ports <first-port> (site), +1 (empty site), +2 (login disabled).
 set -euo pipefail
 checkout=$(cd "$1" && pwd); port=$2; out=$3

@@ -153,3 +153,35 @@ Before/after sheets at 2560, 1440 and 390: `residual-fixes/`. Blind letters: new
 - No criterion regressed; Spacing, Consistency, Density, Navigation, States, Responsive and Copy rose by one.
 - The reviewer's baseline problems were the fixed items: half-canvas forms/story, projects-empty without guidance, phone viewer bands, "Community stories"/"Community submissions".
 - Remaining on new: report card repeats the headline (owner keeps it), entrance frame indistinguishable, sign-in/withdrawn cards in a large canvas, small header labels.
+
+## UX1223 · 21 (2026-12-25, brief v2, one blind reviewer)
+
+All 65 states at 2560 and 390, before and after captured with the same pinned
+clock, data, language, theme and scroll position. Sheets, with 820 tablet:
+`ux-1223-21/`. Blind letters: new = A, baseline (main `a0ffaf5`) = B,
+reference = C. The reviewer also gave each set an overall score.
+
+| Reviewer | Set | Hier | Typo | Col | Space | Cons | Dens | Nav | States | Resp | Copy | A11y | Motion | Min | Overall |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Opus 5.6 (high) | New (A) | 8 | 7 | 8 | 7 | 8 | 7 | 8 | 9 | 8 | 8 | 7 | 7 | 7 | 7.9 |
+| Opus 5.6 (high) | Baseline (B) | 7 | 6 | 7 | 6 | 5 | 7 | 6 | 4 | 7 | 5 | 6 | 7 | 4 | 6.3 |
+| Opus 5.6 (high) | Reference (C) | 7 | 7 | 7 | 6 | 5 | 7 | 7 | 4 | 5 | 6 | 5 | 5 | 4 | 6.3 |
+
+- The baseline scores lower than in November because eight error and recovery
+  states were captured for the first time. It is the same interface.
+- No release blocker was named for the new set. Its four on the baseline (lost
+  text, bare "Bad Request", bare missing pages, English field errors) are fixed here.
+- Fixed after this score, without scoring again: faded superseded cards, the
+  missing-project wording, and Chinese glyph shapes on Japanese pages.
+- Left as they are: the report card repeating the headline (owner's decision),
+  the push-down language status (earlier reviewers disagreed), the empty column
+  beside long forms, and the sign-in page wording when sign-in is switched off.
+- Design iteration stops here: Opus means over the last three earlier rounds were
+  7.5, 7.6 and 7.6.
+
+## Recovery fixes after a second walkthrough (2026-12-26, not scored)
+
+A synthetic walkthrough of `019ccb5` found two blockers: text moving to another
+account on a language change, and a preview published from another tab still being
+offered as unpublished. Both are fixed, with four smaller local fixes. Before
+(`019ccb5`) and after: `ux-1223-21-recovery/`. No new design round or score.

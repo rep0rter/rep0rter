@@ -11,6 +11,7 @@ publish fictional community posts into that preview database.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 from pathlib import Path
@@ -22,7 +23,8 @@ SIZES = {"desktop": dict(viewport={"width": 2560, "height": 1440}, device_scale_
          "mobile": dict(viewport={"width": 390, "height": 844}, device_scale_factor=2,
                         is_mobile=True, has_touch=True)}
 # Optional extra size for before/after comparisons; blind review sets keep SIZES.
-EXTRA_SIZES = {"laptop": dict(viewport={"width": 1440, "height": 900}, device_scale_factor=1)}
+EXTRA_SIZES = {"laptop": dict(viewport={"width": 1440, "height": 900}, device_scale_factor=1),
+               "tablet": dict(viewport={"width": 820, "height": 1180}, device_scale_factor=1, has_touch=True)}
 
 STORY = {"title": "Neighbourhood repair café publishes its first parts inventory",
          "description": "Volunteers at the Daan repair café catalogued 230 spare parts and published the list as a shared spreadsheet so other repair groups can trade components.",
@@ -158,6 +160,9 @@ def submit(action_value, fill, stall_post=False, arm=None, novalidate=False):
         if stall_post:
             page.route(re.compile(r".*/(write|submit|projects)(\?.*)?$"),
                        lambda route: None if route.request.method == "POST" else route.continue_())
+            # Settle at the bottom first: a click that has to scroll lands in varying places.
+            page.evaluate("scrollTo({top: 1e9, behavior: 'instant'})")
+            page.wait_for_timeout(300)
             page.locator(f'button[value="{action_value}"], form button[type=submit]:not([value])').last.click(no_wait_after=True)
             page.wait_for_timeout(600)
             page.raw_screenshot = True
@@ -168,6 +173,87 @@ def submit(action_value, fill, stall_post=False, arm=None, novalidate=False):
         if action_value == "preview":
             page.evaluate("scrollTo({top:0,behavior:'instant'})")
     return run
+
+
+def expired_form(page):
+    # What a form left open past its session's CSRF token does on submit.
+    fill_story(page)
+    page.evaluate("document.querySelector('#story-form [name=csrf]').value = 'stale'")
+    page.locator('#story-form button[value="publish"]').click()
+    page.wait_for_load_state("networkidle")
+
+
+def expired_session(page):
+    fill_story(page)
+    page.context.clear_cookies()
+    page.locator('#story-form button[value="publish"]').click()
+    page.wait_for_load_state("networkidle")
+
+
+def resumed_draft(page):
+    # Signing in again after the session expired mid-publish.
+    expired_session(page)
+    origin = "{0.scheme}://{0.netloc}".format(urlsplit(page.url))
+    page.goto(origin + "/__preview/sign-in?account=resumed&next=/write%3Flang%3Den", wait_until="networkidle")
+
+
+def switch_language(page, code):
+    page.locator(".language-trigger").click()
+    page.locator(f'.language-menu [data-language="{code}"]').click()
+    page.wait_for_function("code => document.documentElement.lang === code && !document.documentElement.hasAttribute('aria-busy')", arg=code)
+    page.wait_for_timeout(600)
+    page.evaluate("document.activeElement.blur(); scrollTo({top: 0, behavior: 'instant'})")
+
+
+def origin_of(page):
+    return "{0.scheme}://{0.netloc}".format(urlsplit(page.url))
+
+
+def other_account(fill):
+    # A second fictional person signs in from another tab, then this tab changes language.
+    def run(page):
+        fill(page)
+        page.fill("#author", "First writer's pen name")
+        page.request.get(origin_of(page) + "/__preview/sign-in?account=second-person&next=/write")
+        switch_language(page, "ja")
+    return run
+
+
+def published_elsewhere(page):
+    fill_story(page)
+    page.locator('#story-form button[value="preview"]').click()
+    page.wait_for_load_state("networkidle")
+    data = page.locator("#story-form").evaluate("form => Object.fromEntries(new FormData(form))")
+    page.request.post(origin_of(page) + "/write", form=dict(data, action="publish"))
+    page.goto(origin_of(page) + "/write?lang=en", wait_until="networkidle")
+    page.wait_for_timeout(500)
+
+
+def cleared_draft(page):
+    resumed_draft(page)
+    page.wait_for_function("document.querySelector('#title').value")
+    page.fill("#author", "Earlier pen name")
+    page.check("input[name=owner_confirmed]")
+    page.locator("[data-draft-discard]").click()
+    page.evaluate("document.activeElement.blur(); scrollTo({top: 1e9, behavior: 'instant'})")
+
+
+def saved_then_language(page):
+    fill_story(page)
+    page.request.get(origin_of(page) + "/__preview/fail-next-build")
+    page.locator('#story-form button[value="publish"]').click()
+    page.wait_for_load_state("networkidle")
+    switch_language(page, "ko")
+
+
+def headline_template_error(page):
+    fill_news(page)
+    page.check("input[name=owner_confirmed]")
+    page.fill("#headline_template", "Update: $unknown")
+    page.locator('button[value="preview"]').click()
+    page.wait_for_load_state("networkidle")
+    page.wait_for_timeout(500)
+    scroll_to("#source_url")(page)
 
 
 # (id, server, path, setup, options)
@@ -230,9 +316,26 @@ STATES = [
      submit("preview", lambda p: (fill_news(p), p.check("input[name=owner_confirmed]"))), {}),
     ("projects-error", "base", "/__preview/sign-in?next=/projects%3Flang%3Den",
      submit("save", lambda p: (fill_news(p, source="https://example.org/not-a-feed"), p.check("input[name=owner_confirmed]"))), {}),
+    ("not-found", "base", "/no-such-page", None, {}),
+    ("not-found-zh-TW", "base", "/posts/424242/index.zh-TW.html", None, {}),
+    ("project-not-found", "base", "/__preview/sign-in?next=/projects/unknown%3Flang%3Den", None, {}),
+    ("write-form-expired", "base", "/__preview/sign-in?next=/write%3Flang%3Den", expired_form, {}),
+    ("write-session-expired", "base", "/__preview/sign-in?next=/write%3Flang%3Den", expired_session, {}),
+    ("write-draft-resumed", "base", "/__preview/sign-in?account=resumed&next=/write%3Flang%3Den", resumed_draft, {}),
+    ("write-error-zh-TW", "base", "/__preview/sign-in?next=/write%3Flang%3Dzh-TW",
+     lambda p: (submit("publish", lambda q: fill_story(q, evidence="not a link"))(p), scroll_to("#evidence")(p)), {}),
+    ("projects-error-ja", "base", "/__preview/sign-in?next=/projects%3Flang%3Dja",
+     submit("save", lambda p: (fill_news(p, source="https://example.org/not-a-feed"), p.check("input[name=owner_confirmed]"))), {}),
+    ("write-account-changed", "base", "/__preview/sign-in?next=/write%3Flang%3Den", other_account(fill_story), {}),
+    ("submit-account-changed", "base", "/__preview/sign-in?next=/submit%3Flang%3Den", other_account(fill_project), {}),
+    ("write-draft-cleared", "base", "/__preview/sign-in?account=resumed&next=/write%3Flang%3Den", cleared_draft, {}),
+    ("not-found-reader-zh", "base", "/posts/424242/index.html?lang=ZH", None, {}),
+    ("projects-headline-template-error", "base", "/__preview/sign-in?next=/projects%3Flang%3Dzh-TW", headline_template_error, {}),
     # Mutating states last: each publishes into the local preview database.
     ("write-saved-build-failed", "base", "/__preview/sign-in?next=/write%3Flang%3Den",
      submit("publish", fill_story, arm="/__preview/fail-next-build"), {}),
+    ("write-published-elsewhere", "base", "/__preview/sign-in?next=/write%3Flang%3Den", published_elsewhere, {}),
+    ("write-saved-language", "base", "/__preview/sign-in?next=/write%3Flang%3Den", saved_then_language, {}),
     ("write-success", "base", "/__preview/sign-in?next=/write%3Flang%3Den", submit("publish", fill_story), {}),
     ("submit-success", "base", "/__preview/sign-in?next=/submit%3Flang%3Den", submit("", fill_project), {}),
     ("projects-saved", "base", "/__preview/sign-in?next=/projects%3Flang%3Den",
@@ -253,6 +356,8 @@ def capture(servers, out: Path, only=None, sizes=SIZES):
                                               locale="en-US", timezone_id="Asia/Taipei")
                 if not options.get("entrance"):
                     context.add_init_script("try { localStorage.setItem('rep0rter-brand-dismissed', '1') } catch (e) {}")
+                if os.environ.get("PREVIEW_NOW"):
+                    context.clock.set_system_time(float(os.environ["PREVIEW_NOW"]) * 1000)
                 page = context.new_page()
                 errors = []
                 page.on("pageerror", lambda error: errors.append(str(error)))
@@ -294,7 +399,7 @@ def main():
     parser.add_argument("--disabled", required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--only", nargs="*")
-    parser.add_argument("--laptop", action="store_true", help="also capture 1440x900 (not part of blind review sets)")
+    parser.add_argument("--laptop", action="store_true", help="also capture 1440x900 and 820x1180 (not part of blind review sets)")
     args = parser.parse_args()
     servers = {"base": args.base.rstrip("/"), "empty": args.empty.rstrip("/"), "disabled": args.disabled.rstrip("/")}
     for url in servers.values():

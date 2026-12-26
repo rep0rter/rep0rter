@@ -181,7 +181,8 @@
   type Field = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
   let request: AbortController | null = null;
   document.addEventListener('click', event => {
-    if (!document.body.classList.contains('account-page')) return;
+    // Error pages have no draft to carry over; their language links simply navigate.
+    if (!document.body.classList.contains('account-page') || document.body.classList.contains('error-page')) return;
     const link = (event.target as Element | null)?.closest<HTMLAnchorElement>('a[data-language]');
     if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
@@ -204,16 +205,23 @@
     const fields = (form: HTMLFormElement) => [...form.querySelectorAll<Field>('input[name],textarea[name],select[name]')];
     void (async () => {
       try {
-        const response = await fetch(url, { signal: controller.signal, credentials: 'same-origin', cache: 'no-store' });
+        const target = new URL(url);
+        // A saved post that is waiting for the feed keeps its warning and retry in every language.
+        const { draftState, draftRef } = document.body.dataset;
+        if (draftState === 'published' && draftRef && document.querySelector('.form-notice--warning')) target.searchParams.set('saved', draftRef);
+        const response = await fetch(target, { signal: controller.signal, credentials: 'same-origin', cache: 'no-store' });
         if (!response.ok) throw Error('Account edition unavailable');
         const page = new DOMParser().parseFromString(await response.text(), 'text/html');
         if (!page.body.classList.contains('account-page') || page.documentElement.lang !== link.dataset.language) throw Error('Invalid account edition');
         if (controller !== request) return;
         if (document.querySelector('.project-form form') && !page.querySelector('.project-form form')) throw Error('Session changed; keep draft');
+        // Another account may have signed in from another tab. Nothing typed, signed or
+        // agreed to under the first account may move into the second one's form.
+        const sameOwner = (document.body.dataset.draftOwner || '') === (page.body.dataset.draftOwner || '');
         // Capture at commit time, so typing during a slow request is preserved too.
         const forms = [...document.querySelectorAll<HTMLFormElement>('main form')];
         const nextForms = [...page.querySelectorAll<HTMLFormElement>('main form')];
-        forms.forEach((form, index) => {
+        if (sameOwner) forms.forEach((form, index) => {
           const next = nextForms[index];
           // Buttons named action shadow form.action; read the URL attribute.
           if (!next || new URL(form.getAttribute('action') || location.href, location.href).pathname !== new URL(next.getAttribute('action') || url.href, url).pathname) return;
@@ -223,6 +231,7 @@
             const previous = values.find(item => item.name === field.name && item.type === field.type);
             if (!previous) return;
             field.value = previous.value;
+            if (previous.dataset.submission) field.dataset.submission = previous.dataset.submission;
             if (field instanceof HTMLInputElement && previous instanceof HTMLInputElement) field.checked = previous.checked;
           });
         });
@@ -233,6 +242,12 @@
         document.body.className = page.body.className;
         document.body.dataset.accountLanguageError = page.body.dataset.accountLanguageError || '';
         document.body.dataset.accountFixField = page.body.dataset.accountFixField || '';
+        // The new page's own answer: an old one may be about an earlier attempt or person.
+        document.body.dataset.draftOwner = page.body.dataset.draftOwner || '';
+        document.body.dataset.draftState = page.body.dataset.draftState || '';
+        document.body.dataset.draftFor = page.body.dataset.draftFor || '';
+        document.body.dataset.draftRef = page.body.dataset.draftRef || '';
+        document.body.dataset.draftId = page.body.dataset.draftId || '';
         root.lang = page.documentElement.lang;
         document.title = page.title;
         history.replaceState(history.state, '', url);
@@ -267,28 +282,14 @@
   const store = (action: (storage: Storage) => void) => {
     try { action(sessionStorage); } catch { /* Feedback is optional when storage is blocked. */ }
   };
-  // Server messages are English-only; map each to the field that caused it.
-  const FIELD_ERRORS: [RegExp, string][] = [
-    [/^Headline|^Project name|^The headline template/, 'title'],
-    [/^What happened|^Description/, 'description'],
-    [/^Public display name/, 'author'],
-    [/^How to take part/, 'take_part'],
-    [/^Original text/, 'original'],
-    [/evidence link|^Evidence links/i, 'evidence'],
-    [/hashtag/i, 'hashtags'],
-    [/^Choose the date/, 'event_date'],
-    [/^Enter a valid public project URL/, 'url'],
-    [/^Enter a GitHub repository|^Enter a public HTTPS RSS/, 'source_url'],
-    [/^The summary template|^Templates support/, 'summary_template'],
-    [/^Confirm that/, 'owner_confirmed'],
-  ];
   const markFieldError = () => {
     const notice = document.querySelector<HTMLElement>('.account-page main > .form-notice[role=alert]');
     const form = document.querySelector<HTMLFormElement>('.project-form form');
     if (!notice || !form || form.querySelector('.field-error')) return;
     const text = notice.querySelector('p') || notice;
     const message = text.textContent?.trim() || '';
-    const name = FIELD_ERRORS.find(([pattern]) => pattern.test(message))?.[1];
+    // The server names the field, so this works in every interface language.
+    const name = notice.dataset.errorField;
     const field = name ? form.querySelector<HTMLElement>(`[name="${name}"]`) : null;
     if (!field) return;
     const anchor = field.closest('.owner-confirmation') || field;
@@ -379,7 +380,7 @@
     });
   });
   const readerPage = () => {
-    if (document.body.classList.contains('account-page')) return;
+    if (document.body.classList.contains('account-page') && !document.body.classList.contains('error-page')) return;
     try {
       const entry = document.querySelector<HTMLElement>('[data-sign-in]');
       if (entry && localStorage.getItem(accountKey) === '1' && entry.dataset.accountLabel) {
@@ -425,4 +426,141 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready, { once: true });
   else ready();
   document.addEventListener('rep0rter:language-applied', markFieldError);
+})();
+
+// A story or project whose session ran out while it was being sent is kept in
+// this tab only, and offered back when its form opens again.
+(() => {
+  type Field = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+  // reference is set only once the server has said this text was not saved.
+  interface Draft { path: string; at: number; owner: string; id: string; reference: string; values: Record<string, string> }
+  type Notice = '' | 'restored' | 'saved' | 'unchecked' | 'account';
+  const key = 'rep0rter-draft';
+  // Shared by every tab, so signing out in one of them ends drafts in all.
+  const signedOutKey = 'rep0rter-signed-out';
+  const lifetime = 3_600_000;
+  // Never keep tokens, consent or a name that may belong to another account.
+  const excluded = ['csrf', 'ui_language', 'submission_token', 'owner_confirmed', 'author'];
+  const forms = '#story-form, #project-form';
+  let shown: Notice = '';
+  let pageOwner: string | null = null;
+  let unused: { token: string; id: string } | null = null;
+  let revision = 0;
+  const pathOf = (form: HTMLFormElement) => new URL(form.getAttribute('action') || location.href, location.href).pathname;
+  const fieldsOf = (form: HTMLFormElement) =>
+    [...form.querySelectorAll<Field>('input[name],textarea[name],select[name]')].filter(field => !excluded.includes(field.name));
+  const inputOf = (form: HTMLFormElement, name: string) => form.querySelector<HTMLInputElement>(`input[name="${name}"]`);
+  const isBlank = (form: HTMLFormElement) =>
+    ['title', 'description'].every(name => !fieldsOf(form).find(field => field.name === name)?.value);
+  const forget = () => { try { sessionStorage.removeItem(key); } catch { /* Nothing was kept. */ } };
+  const keep = (draft: Draft) => { try { sessionStorage.setItem(key, JSON.stringify(draft)); } catch { /* Keeping a draft is optional. */ } };
+  const read = (): Draft | null => {
+    try {
+      const draft = JSON.parse(sessionStorage.getItem(key) || 'null') as Draft | null;
+      let signedOut = 0;
+      try { signedOut = Number(localStorage.getItem(signedOutKey)) || 0; } catch { /* Only this tab's sign-out is known. */ }
+      if (!draft || !draft.values || draft.at <= signedOut || Date.now() - draft.at > lifetime) { forget(); return null; }
+      return draft;
+    } catch { return null; }
+  };
+  const show = (kind: Notice) => {
+    shown = kind;
+    const notice = document.querySelector<HTMLElement>('[data-draft-notice]');
+    if (!notice) return;
+    const text = notice.querySelector('p');
+    if (text) text.textContent = kind ? notice.dataset[kind] || '' : '';
+    const discard = notice.querySelector<HTMLElement>('[data-draft-discard]');
+    if (discard) discard.hidden = kind !== 'restored';
+    notice.hidden = !kind;
+  };
+  document.addEventListener('submit', event => {
+    const form = event.target as HTMLFormElement;
+    if (form.matches('[data-logout-form]')) {
+      forget();
+      try { localStorage.setItem(signedOutKey, String(Date.now())); } catch { /* This tab is already clear. */ }
+      return;
+    }
+    if (!form.matches(forms) || event.defaultPrevented) return;
+    keep({
+      path: pathOf(form), at: Date.now(), owner: document.body.dataset.draftOwner || '',
+      id: inputOf(form, 'submission_token')?.dataset.submission || '', reference: '',
+      values: Object.fromEntries(fieldsOf(form).map(field => [field.name, field.value])),
+    });
+  });
+  // The answer that marked this text "not saved" may be old: another tab can have
+  // published it since. Ask again, and refill only with the original submission id.
+  const restore = async (draft: Draft, form: HTMLFormElement) => {
+    const current = ++revision;
+    let answer: { state?: string; submission_token?: string } = {};
+    try {
+      const response = await fetch('/auth/draft', {
+        method: 'POST', credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(8000),
+        body: new URLSearchParams({ csrf: inputOf(form, 'csrf')?.value || '', form: draft.path, reference: draft.reference }),
+      });
+      if (response.ok) answer = await response.json();
+    } catch { /* Handled below: an unanswered check never refills the form. */ }
+    // Signed out or replaced by a newer attempt while the answer was on its way.
+    if (current !== revision || !form.isConnected || read()?.reference !== draft.reference) return;
+    if (answer.state === 'published') { forget(); show('saved'); return; }
+    if (answer.state === 'refused') { forget(); return; }
+    const token = inputOf(form, 'submission_token');
+    if (answer.state !== 'unpublished' || !answer.submission_token || !token) { show('unchecked'); return; }
+    // Something typed while the check was running wins over the kept text.
+    if (!isBlank(form)) return;
+    unused = { token: token.value, id: token.dataset.submission || '' };
+    token.value = answer.submission_token;
+    token.dataset.submission = draft.id;
+    fieldsOf(form).forEach(field => { const value = draft.values[field.name]; if (value) field.value = value; });
+    show('restored');
+  };
+  const sync = () => {
+    revision += 1;
+    const { draftState, draftOwner = '', draftFor, draftRef, draftId } = document.body.dataset;
+    const form = document.querySelector<HTMLFormElement>(forms);
+    const changed = pageOwner !== null && pageOwner !== draftOwner;
+    if (changed) unused = null;
+    show(changed ? (pageOwner && form ? 'account' : '') : shown);
+    pageOwner = draftOwner;
+    const draft = read();
+    if (!draft) return;
+    if (!document.body.classList.contains('account-page')) {
+      // Reaching a reader page means the story went out, or its fate is unknown:
+      // offering it again could publish it twice.
+      if (!draft.reference) forget();
+      return;
+    }
+    // An older answer, revisited through history, is not about this text.
+    if (draftId && draftId !== draft.id) return;
+    // Saved, sent under another account, or read by another account: drop it.
+    if (draftState === 'published' || draftState === 'foreign' || (draftOwner && draftOwner !== draft.owner)) { forget(); return; }
+    if (draftState === 'unpublished') {
+      if (!draftRef || !draftFor || draftFor !== draft.owner) { forget(); return; }
+      draft.reference = draftRef;
+      keep(draft);
+    }
+    if (!draft.reference) return;
+    document.querySelectorAll<HTMLElement>('[data-draft-kept]').forEach(note => { note.hidden = note.dataset.draftKept !== draft.path; });
+    if (!form || pathOf(form) !== draft.path || !document.querySelector('[data-draft-notice]')) return;
+    if (isBlank(form) && (draft.values.title || draft.values.description)) void restore(draft, form);
+  };
+  document.addEventListener('click', event => {
+    if (!(event.target as Element | null)?.closest('[data-draft-discard]')) return;
+    const form = document.querySelector<HTMLFormElement>(forms);
+    forget();
+    show('');
+    if (!form) return;
+    fieldsOf(form).forEach(field => { if (field instanceof HTMLSelectElement) field.selectedIndex = 0; else field.value = ''; });
+    // What comes next is a different post: its own id, name and consent.
+    const token = inputOf(form, 'submission_token');
+    if (token && unused) { token.value = unused.token; token.dataset.submission = unused.id; }
+    unused = null;
+    const author = inputOf(form, 'author');
+    if (author) author.value = author.defaultValue;
+    const consent = inputOf(form, 'owner_confirmed');
+    if (consent) consent.checked = false;
+    form.querySelector<HTMLElement>('input:not([type=hidden])')?.focus();
+  });
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', sync, { once: true });
+  else sync();
+  document.addEventListener('rep0rter:language-applied', sync);
 })();

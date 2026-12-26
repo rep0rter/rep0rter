@@ -19,8 +19,25 @@ import sys
 import time
 from pathlib import Path
 
-NOW = time.time()
+# PREVIEW_NOW pins the preview clock, so before/after captures show the same dates.
+_STARTED = time.time()
+NOW = float(os.environ.get("PREVIEW_NOW") or _STARTED)
 HOUR = 3600
+
+
+def pin_clock() -> None:
+    if not os.environ.get("PREVIEW_NOW"):
+        return
+    import datetime as real
+    from rep0rter.publishers import site
+    clock = time.time
+    time.time = lambda: NOW + clock() - _STARTED
+
+    class PinnedDatetime(real.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls.fromtimestamp(time.time(), tz)
+    site.datetime = PinnedDatetime
 
 # (source, container, author, hours ago, original text, extra meta, {lang: (headline, summary)})
 STORIES = [
@@ -279,9 +296,10 @@ def serve(data_dir: Path, port: int) -> None:
         token = secrets.token_urlsafe(32)
         # A fresh account per visit keeps each captured state clear of the
         # five-posts-per-day limit that earlier preview submissions consume.
-        account = uuid.uuid4().hex
+        # ?account=<name> signs the same fictional person in again.
+        account = uuid.uuid5(uuid.NAMESPACE_URL, request.args['account']).hex if request.args.get('account') else uuid.uuid4().hex
         with Store(cfg.db_path) as store, store.conn:
-            store.conn.execute("INSERT INTO project_accounts VALUES (?, ?, 'Kuo Ya-chen', ?)", (account, 'preview-' + account, NOW))
+            store.conn.execute("INSERT OR IGNORE INTO project_accounts VALUES (?, ?, 'Kuo Ya-chen', ?)", (account, 'preview-' + account, NOW))
             store.conn.execute("INSERT INTO project_sessions VALUES (?, ?, ?)", (web._hash(token), account, time.time() + 86400))
         session.clear()
         session.permanent = True
@@ -296,6 +314,7 @@ def main():
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--port", type=int, default=8811)
     args = parser.parse_args()
+    pin_clock()
     if args.command == "serve":
         serve(args.data, args.port)
     else:
