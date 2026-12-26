@@ -22,6 +22,7 @@ from PIL import Image
 from ..config import TAIPEI, Config
 from ..i18n import COPY, LANGUAGES, feed_aliases, feed_name, page_aliases, page_name, post_text
 from ..slack_text import to_plain
+from ..sources import rss_byline
 from ..store import Store
 from ..topics import classify_topics, localized_topics
 from .. import hashtags
@@ -119,8 +120,11 @@ def _filter_metadata(event, container):
                 [event.source, "display", event.author_name, event.container_id])
     author_key = hashlib.sha256(json.dumps(identity, ensure_ascii=False).encode()).hexdigest()[:20]
     source_key = hashlib.sha256((event.source + ":" + event.container_id).encode()).hexdigest()[:20]
+    label = event.author_name or channel
+    if event.source == 'rss':
+        label = rss_byline(event.author_name, container)
     return {"filter_author": author_key,
-            "filter_author_label": event.author_name or channel,
+            "filter_author_label": label,
             "filter_source": source_key}
 
 
@@ -174,6 +178,9 @@ def _build(store: Store, cfg: Config, limit: int = 300) -> Path:
             story = info(store, post.id)
             story['versions'] = [version for version in story['versions'] if version['id'] in visible_post_ids]
             story['sources'] = [source for source in story['sources'] if source['url'] not in example_urls]
+            filters = _filter_metadata(event, container)
+            if event.source == 'rss':
+                event = replace(event, author_name=filters['filter_author_label'])
             image = cards.render(event, container, names)
             image_dark = cards.render(event, container, names, theme="dark")
             headline, summary, _ = _display_text(post, 'en')
@@ -183,7 +190,6 @@ def _build(store: Store, cfg: Config, limit: int = 300) -> Path:
                                   'en': {'headline': headline, 'summary': summary}})
             report_image = cards.render_report(event, container, report_post, 'en')
             report_image_dark = cards.render_report(event, container, report_post, 'en', theme="dark")
-            filters = _filter_metadata(event, container)
             original = to_plain(event.text, names) if event.source == "slack" else plain_text(event)
             source_path = f"sources/{filters['filter_source']}/"
             source_label = ('#' if event.source == 'slack' else '') + (container.name if container else event.container_id)
