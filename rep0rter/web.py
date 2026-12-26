@@ -623,6 +623,13 @@ def create_app(cfg: Config | None = None) -> Flask:
     @app.get('/<path:filename>')
     def static_site(filename='index.html'):
         # Also supports local development without a separate Caddy instance.
+        # Reader links share index.html?lang=… even without client-side navigation.
+        directory, separator, name = filename.rpartition('/')
+        if name == 'index.html':
+            code = request.args.get('lang', '').upper()
+            language = 'zh-TW' if code == 'ZH-TW' else PUBLIC_LANGUAGE_CODES.get(code)
+            if language:
+                filename = directory + separator + page_name(language)
         if filename in ('ppt', 'ppt/'):
             filename = 'ppt.html'
         if filename in ('style.css', 'theme.js', 'theme-transition.css', 'account.js', 'account.css', 'login.css', 'entry-motion.js', 'entry-motion.css'):
