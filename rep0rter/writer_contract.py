@@ -250,6 +250,22 @@ def has_open_invitation(text: str) -> bool:
                for match in _OPEN_INVITE.finditer(text))
 
 
+def _bare_label(text: str) -> bool:
+    # An isolated English label or document slug cannot explain an event.
+    # Do not require whitespace in Chinese, Japanese or Korean excerpts.
+    return bool(re.fullmatch(r"[A-Za-z0-9_.-]+", text.strip()))
+
+
+def new_copy_errors(headline: str, summary: str) -> list[str]:
+    """Additional checks for new output only. Never invalidate saved editions."""
+    title = headline.strip()
+    if title.casefold() == summary.strip().rstrip("。.!！?？").strip().casefold():
+        return ["summary:repeats_headline"]
+    if _bare_label(title) and "_" in title:
+        return ["headline:identifier"]
+    return []
+
+
 def text_errors(headline, summary, aliases=(), channel="", language=None) -> list[str]:
     errors = []
     headline_limit, summary_limit = text_limits(language)
@@ -348,6 +364,8 @@ def validate_response(data, bundle) -> tuple[dict, list[str]]:
             errors.append(language + ":missing")
             continue
         local = text_errors(item.get("headline"), item.get("summary"), bundle["metadata"]["author_aliases"], bundle["metadata"]["channel"], language)
+        if not local:
+            local.extend(new_copy_errors(item["headline"], item["summary"]))
         combined = str(item.get("headline", "")) + " " + str(item.get("summary", ""))
         if bundle["metadata"].get("source_context_recovered"):
             if not EDITORIAL_CORRECTION.search(str(item.get("headline", ""))) or not ATTRIBUTION.search(str(item.get("summary", ""))):
@@ -455,13 +473,15 @@ def fallback(bundle, errors=None) -> WriteResult:
     clean = re.sub(r"<@[^>]+>|:[a-zA-Z0-9_+-]+:", "", clean)
     # Keep complete source clauses. No blind cutting of dates, URLs, names, or words.
     clauses = [c.strip(" \t\r\n*_~`()（）-。！？!?，,：:；;、.") for c in re.split(r"\n|(?<=[。！？!?；;])|[，,]", clean)]
-    clauses = [c for c in clauses if len(c) >= 4 and not text_errors("來源摘錄", c, bundle["metadata"]["author_aliases"])]
+    clauses = [c for c in clauses if len(c) >= 4 and not _bare_label(c)
+               and not text_errors("來源摘錄", c, bundle["metadata"]["author_aliases"])]
     dated = [c for c in clauses if re.search(r"\d{4}-\d{2}-\d{2}", c)]
     selected = dated or clauses
     if selected:
         summary = selected[0]
-        head = next((c for c in selected if not text_errors(c, summary, bundle["metadata"]["author_aliases"], bundle["metadata"]["channel"])), "來源摘錄")
-        if not text_errors(head, summary, bundle["metadata"]["author_aliases"], bundle["metadata"]["channel"]):
+        head = next((c for c in selected if not new_copy_errors(c, summary)
+                     and not text_errors(c, summary, bundle["metadata"]["author_aliases"], bundle["metadata"]["channel"])), "來源摘錄")
+        if not new_copy_errors(head, summary) and not text_errors(head, summary, bundle["metadata"]["author_aliases"], bundle["metadata"]["channel"]):
             result.headline, result.summary = head, summary
             dates = re.findall(r"\d{4}-\d{2}-\d{2}", summary)
             result.event_date = dates[0] if dates else None
