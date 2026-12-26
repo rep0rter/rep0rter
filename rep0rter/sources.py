@@ -30,14 +30,16 @@ def normalize_text(text, content_format):
 
 def rss_byline(author, container):
     """RSS mailboxes can carry a display name. Atom names can contain a spaced @."""
-    label = (author or '').strip()
-    if re.search(r'\S@\S', label):
-        label = parseaddr(label)[0].strip()
-    placeholders = ('', 'home', 'noreply', 'no-reply')
-    if label.casefold() not in placeholders and '@' not in label.replace(' @ ', ''):
-        return label
-    source = container.name.strip() if container and container.name else ''
-    return source if source.casefold() not in placeholders and '@' not in source else 'RSS'
+    for value in (author, container.name if container else ''):
+        label = (value or '').strip()
+        if '@' in label and ('@' in label.replace(' @ ', '') or
+                             re.search(r'@\s*\S+\.|\bno-?reply\s*@', label, re.I)):
+            label = parseaddr(label)[0].strip()
+            if '@' in label:
+                continue
+        if label.casefold() not in ('', 'home', 'noreply', 'no-reply'):
+            return label
+    return 'RSS'
 
 
 def plain_text(event):

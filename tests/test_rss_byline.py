@@ -15,6 +15,8 @@ from test_stories import NOW, candidates, feed_event, publish
     ('noreply@example.test (Civic Lab)', 'Civic Lab'),
     ('Ada Lin <ada@example.test>', 'Ada Lin'),
     ('noreply@example.test', 'Community Journal'),
+    ('noreply @ example.test', 'Community Journal'),
+    ('no-reply @ example.test (Civic Lab)', 'Civic Lab'),
     ('Home', 'Community Journal'),
     ('noreply@example.test (Home)', 'Community Journal'),
     ('Community writers', 'Community writers'),
@@ -39,6 +41,12 @@ def test_rss_author_display_preserves_filter_identity_and_source(published_site,
     assert '@example.test' not in str(card)
     assert '@example.test' not in (cfg.site_dir / 'feed.xml').read_text()
     assert store.get_event(event.id).author_name == author
+
+
+def test_feed_name_fallback_also_distinguishes_names_from_mailboxes():
+    from rep0rter.sources import rss_byline
+    assert rss_byline('Home', Container('id', 'rss', 'City Lab @ Taipei')) == 'City Lab @ Taipei'
+    assert rss_byline('Home', Container('id', 'rss', 'editor @ example.test')) == 'RSS'
 
 
 def test_multiple_feed_sources_show_names_on_story_page(published_site):
