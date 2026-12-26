@@ -22,6 +22,34 @@ def response():
             'evidence_ids':['e1'], 'event_date':'2026-09-19', 'participation_url':None, 'needs_review':False,'review_reason':''}
 
 
+@pytest.mark.parametrize('token', ['Abc-_Q-Rxy', 'Agenda', 'Attribution', 'Security', 'themselves'])
+def test_single_token_excerpt_is_held_instead_of_published_twice(token):
+    result = write(candidate(token + ' https://example.test/notes'), None, NOW)
+    assert result.needs_review and not result.headline
+    assert result.evidence_ids == ['e1']
+    assert result.review_reason == 'no_valid_complete_source_excerpt'
+
+
+def test_skip_bare_label_without_losing_a_readable_excerpt():
+    result = write(candidate('Agenda\nCivic map workshop opens registration'), None, NOW)
+    assert not result.needs_review
+    assert result.summary == 'Civic map workshop opens registration'
+    assert result.headline != 'Agenda'
+    assert not write(candidate('社群工作坊開放報名'), None, NOW).needs_review
+
+
+def test_repeated_identifier_requests_a_rewrite_but_a_real_summary_is_valid():
+    bad = response()
+    bad['translations']['en'] = {'headline': 'Abc-_Q-Rxy', 'summary': ' Abc-_Q-Rxy. '}
+    good = response()
+    good['translations']['en']['headline'] = 'Workshop'
+    llm = Mock()
+    llm.chat_json.side_effect = [bad, good]
+    result = write(candidate(), llm, NOW)
+    assert llm.chat_json.call_count == 2
+    assert result.translations['en'] == good['translations']['en']
+
+
 def test_one_call_four_languages_metadata_and_audit(tmp_path):
     llm=Mock(model='test-model'); llm.chat_json.return_value=response()
     c=candidate(); result=write(c,llm,NOW)

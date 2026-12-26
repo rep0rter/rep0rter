@@ -18,6 +18,21 @@ def translations():
     return {lang: {'headline': name + ' title', 'summary': name + ' summary'} for lang, name in LANGUAGES.items()}
 
 
+def test_new_translation_rejects_slug_and_repeated_heading_without_reopening_saved_copy():
+    old = {'headline': 'Agenda', 'summary': 'Agenda'}
+    post = Post('x', 1, 9, '工作坊開放報名', '地方工作坊開放報名', translations={'ja': old})
+    llm = Mock()
+    llm.chat_json.side_effect = [
+        {'en': {'headline': 'Abc-_Q-Rxy', 'summary': 'Workshop registration opens'}},
+        {'en': {'headline': 'Workshop registration opens', 'summary': 'Workshop registration opens.'}},
+    ]
+    assert not translate_post(post, llm, languages=['ja', 'en'])
+    assert post.translations == {'ja': old}
+    retry = json.loads(llm.chat_json.call_args.args[1])
+    assert retry['languages'] == ['en']
+    assert retry['validation_feedback']['en']['errors'] == ['headline:identifier']
+
+
 def response():
     return {"translations": translations(), "evidence_ids": ["slack:C:1"], "event_date": None,
             "participation_url": None, "needs_review": False, "review_reason": ""}

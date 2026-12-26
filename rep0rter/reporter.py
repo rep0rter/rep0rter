@@ -20,7 +20,7 @@ from .llm import LLM
 from .i18n import LANGUAGES, LANGUAGE_PROMPT_NAMES, detect_language
 from .slack_text import excerpt, to_plain
 from .editorial import Decision, ensure_audit, evaluate, legacy_score, record_decision
-from .writer_contract import (SYSTEM_PROMPT, TRANSLATION_STYLE, TZ, absolute_text, text_errors, text_limits,
+from .writer_contract import (SYSTEM_PROMPT, TRANSLATION_STYLE, TZ, absolute_text, new_copy_errors, text_errors, text_limits,
                               evidence_bundle, write, record_write)
 from .store import Container, Event, Post, Store
 
@@ -194,9 +194,14 @@ def translate_post(post: Post, llm: LLM, languages=LANGUAGES, *, source_ts: floa
             feedback = {"response": {"errors": ["valid_json_object_required"]}}
             continue
         translations = _valid_translations(data, missing)
-        date_errors = {language: errors for language, entry in translations.items()
-                       if source_ts is not None and (errors := _translation_date_errors(entry, source_dates))}
-        translations = {language: entry for language, entry in translations.items() if language not in date_errors}
+        rejected = {}
+        for language, entry in translations.items():
+            errors = new_copy_errors(entry['headline'], entry['summary'])
+            if source_ts is not None:
+                errors.extend(_translation_date_errors(entry, source_dates))
+            if errors:
+                rejected[language] = errors
+        translations = {language: entry for language, entry in translations.items() if language not in rejected}
         post.translations.update(translations)
         changed = changed or bool(translations)
         missing = [language for language in missing if language not in translations]
@@ -208,7 +213,7 @@ def translate_post(post: Post, llm: LLM, languages=LANGUAGES, *, source_ts: floa
             entry = entry if isinstance(entry, dict) else {}
             rejected_headline, rejected_summary = entry.get("headline"), entry.get("summary")
             feedback[language] = {
-                "errors": text_errors(rejected_headline, rejected_summary, language=language) + date_errors.get(language, []),
+                "errors": text_errors(rejected_headline, rejected_summary, language=language) + rejected.get(language, []),
                 # Keep diagnostics bounded even for a malformed model response.
                 "rejected_text": {key: value[:1000] if isinstance(value, str) else None
                                   for key, value in (("headline", rejected_headline), ("summary", rejected_summary))},
