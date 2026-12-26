@@ -9,7 +9,7 @@
   <article class="project-form">
     <form action="{{ url_for('publish') }}" method="post" id="project-form">
       <input type="hidden" name="ui_language" value="{{ account_language }}"><input type="hidden" name="csrf" value="{{ csrf }}">
-      <input type="hidden" name="submission_token" value="{{ submission_token }}">
+      <input type="hidden" name="submission_token" value="{{ submission_token }}" data-submission="{{ submission_tag }}">
       <label for="title">{{ account_copy.project_name }}</label>
       <input id="title" name="title" value="{{ values.get('title', '') }}" required maxlength="160" autocomplete="off">
       <label for="url">{{ account_copy.project_url }}</label>

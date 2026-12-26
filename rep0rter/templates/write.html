@@ -22,7 +22,7 @@
     <p>{{ account_copy.english_notice }}</p>
     <form action="{{ url_for('write_story') }}" method="post" id="story-form">
       <input type="hidden" name="ui_language" value="{{ account_language }}"><input type="hidden" name="csrf" value="{{ csrf }}">
-      <input type="hidden" name="submission_token" value="{{ submission_token }}">
+      <input type="hidden" name="submission_token" value="{{ submission_token }}" data-submission="{{ submission_tag }}">
       <label for="project_name">{{ account_copy.project_name }} <span class="form-help">{{ account_copy.optional }}</span></label>
       <input id="project_name" name="project_name" value="{{ values.get('project_name', '') }}" maxlength="160" placeholder="{{ account_copy.project_example }}">
       <label for="title">{{ account_copy.headline }}</label>

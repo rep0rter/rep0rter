@@ -284,6 +284,8 @@
                             if (!previous)
                                 return;
                             field.value = previous.value;
+                            if (previous.dataset.submission)
+                                field.dataset.submission = previous.dataset.submission;
                             if (field instanceof HTMLInputElement && previous instanceof HTMLInputElement)
                                 field.checked = previous.checked;
                         });
@@ -300,6 +302,7 @@
                 document.body.dataset.draftState = page.body.dataset.draftState || '';
                 document.body.dataset.draftFor = page.body.dataset.draftFor || '';
                 document.body.dataset.draftRef = page.body.dataset.draftRef || '';
+                document.body.dataset.draftId = page.body.dataset.draftId || '';
                 root.lang = page.documentElement.lang;
                 document.title = page.title;
                 history.replaceState(history.state, '', url);
@@ -512,13 +515,15 @@
 // this tab only, and offered back when its form opens again.
 (() => {
     const key = 'rep0rter-draft';
+    // Shared by every tab, so signing out in one of them ends drafts in all.
+    const signedOutKey = 'rep0rter-signed-out';
     const lifetime = 3_600_000;
     // Never keep tokens, consent or a name that may belong to another account.
     const excluded = ['csrf', 'ui_language', 'submission_token', 'owner_confirmed', 'author'];
     const forms = '#story-form, #project-form';
     let shown = '';
     let pageOwner = null;
-    let unusedToken = '';
+    let unused = null;
     let revision = 0;
     const pathOf = (form) => new URL(form.getAttribute('action') || location.href, location.href).pathname;
     const fieldsOf = (form) => [...form.querySelectorAll('input[name],textarea[name],select[name]')].filter(field => !excluded.includes(field.name));
@@ -535,7 +540,12 @@
     const read = () => {
         try {
             const draft = JSON.parse(sessionStorage.getItem(key) || 'null');
-            if (!draft || !draft.values || Date.now() - draft.at > lifetime) {
+            let signedOut = 0;
+            try {
+                signedOut = Number(localStorage.getItem(signedOutKey)) || 0;
+            }
+            catch { /* Only this tab's sign-out is known. */ }
+            if (!draft || !draft.values || draft.at <= signedOut || Date.now() - draft.at > lifetime) {
                 forget();
                 return null;
             }
@@ -562,12 +572,17 @@
         const form = event.target;
         if (form.matches('[data-logout-form]')) {
             forget();
+            try {
+                localStorage.setItem(signedOutKey, String(Date.now()));
+            }
+            catch { /* This tab is already clear. */ }
             return;
         }
         if (!form.matches(forms) || event.defaultPrevented)
             return;
         keep({
-            path: pathOf(form), at: Date.now(), owner: document.body.dataset.draftOwner || '', reference: '',
+            path: pathOf(form), at: Date.now(), owner: document.body.dataset.draftOwner || '',
+            id: inputOf(form, 'submission_token')?.dataset.submission || '', reference: '',
             values: Object.fromEntries(fieldsOf(form).map(field => [field.name, field.value])),
         });
     });
@@ -585,7 +600,8 @@
                 answer = await response.json();
         }
         catch { /* Handled below: an unanswered check never refills the form. */ }
-        if (current !== revision || !form.isConnected)
+        // Signed out or replaced by a newer attempt while the answer was on its way.
+        if (current !== revision || !form.isConnected || read()?.reference !== draft.reference)
             return;
         if (answer.state === 'published') {
             forget();
@@ -604,19 +620,20 @@
         // Something typed while the check was running wins over the kept text.
         if (!isBlank(form))
             return;
-        unusedToken = token.value;
+        unused = { token: token.value, id: token.dataset.submission || '' };
         token.value = answer.submission_token;
+        token.dataset.submission = draft.id;
         fieldsOf(form).forEach(field => { const value = draft.values[field.name]; if (value)
             field.value = value; });
         show('restored');
     };
     const sync = () => {
         revision += 1;
-        const { draftState, draftOwner = '', draftFor, draftRef } = document.body.dataset;
+        const { draftState, draftOwner = '', draftFor, draftRef, draftId } = document.body.dataset;
         const form = document.querySelector(forms);
         const changed = pageOwner !== null && pageOwner !== draftOwner;
         if (changed)
-            unusedToken = '';
+            unused = null;
         show(changed ? (pageOwner && form ? 'account' : '') : shown);
         pageOwner = draftOwner;
         const draft = read();
@@ -629,6 +646,9 @@
                 forget();
             return;
         }
+        // An older answer, revisited through history, is not about this text.
+        if (draftId && draftId !== draft.id)
+            return;
         // Saved, sent under another account, or read by another account: drop it.
         if (draftState === 'published' || draftState === 'foreign' || (draftOwner && draftOwner !== draft.owner)) {
             forget();
@@ -664,9 +684,11 @@
             field.value = ''; });
         // What comes next is a different post: its own id, name and consent.
         const token = inputOf(form, 'submission_token');
-        if (token && unusedToken)
-            token.value = unusedToken;
-        unusedToken = '';
+        if (token && unused) {
+            token.value = unused.token;
+            token.dataset.submission = unused.id;
+        }
+        unused = null;
         const author = inputOf(form, 'author');
         if (author)
             author.value = author.defaultValue;

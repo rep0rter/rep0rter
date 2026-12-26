@@ -7,7 +7,7 @@
 set -euo pipefail
 checkout=$(cd "$1" && pwd); port=$2; out=$3
 tools=$(cd "$(dirname "$0")" && pwd)
-python=${PYTHON:-$(git -C "$tools" worktree list --porcelain | sed -n "1s/^worktree //p")/.venv/bin/python}
+python=${PYTHON:-$tools/../../.venv/bin/python}
 work=$(mktemp -d /tmp/design-review-XXXXXX)
 export PYTHONPATH=$checkout
 "$python" "$tools/preview.py" seed --data "$work/site" --port "$port"

@@ -185,6 +185,10 @@ def test_kept_draft_is_checked_again_and_keeps_its_submission_id(web, monkeypatc
     form = make(client)
     answer = body(client.post(path, data=dict(form, csrf='stale')))
     assert answer['data-draft-for'] == body(client.get(path))['data-draft-owner']
+    # Each answer names the submission it is about, as the form that sent it did.
+    shown = client.post(path, data=dict(form, **({'url': 'ftp://x.test'} if path == '/submit' else {'evidence': 'no'})))
+    assert body(shown).select_one('[name=submission_token]')['data-submission'] == answer['data-draft-id']
+    assert body(client.get(path)).select_one('[name=submission_token]')['data-submission'] != answer['data-draft-id']
     checked = check(client, answer, path)
     assert checked.json['state'] == 'unpublished' and checked.headers['Cache-Control'] == 'no-store'
     # The refilled form and the old tab are one submission, whichever is sent first.

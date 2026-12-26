@@ -211,6 +211,16 @@ def create_app(cfg: Config | None = None) -> Flask:
         return URLSafeTimedSerializer(cfg.web_secret_key, salt=SUBMISSION_SALTS[path]).dumps(
             {'account': account_id, 'id': submission_id})
 
+    def submission_tag(submission_id):
+        # Ties a page's answer to the text it was about; it cannot be used to publish.
+        return hmac.new(cfg.web_secret_key.encode(), f'submission:{submission_id}'.encode(), hashlib.sha256).hexdigest()[:24]
+
+    def submission_token_tag(path, token):
+        try:
+            return submission_tag(URLSafeTimedSerializer(cfg.web_secret_key, salt=SUBMISSION_SALTS[path]).loads(token)['id'])
+        except (BadSignature, KeyError, TypeError):
+            return ''
+
     def saved_submission(submission_id):
         return store().conn.execute('SELECT account_id, post_id FROM project_submissions WHERE event_id=?',
                                     (f'project:{submission_id}',)).fetchone()
@@ -248,7 +258,7 @@ def create_app(cfg: Config | None = None) -> Flask:
                 saved = saved_submission(identity['id'])
                 context.update(
                     draft_state='published' if saved else 'unpublished', draft_saved=bool(saved),
-                    draft_for=owner_tag(identity['account']),
+                    draft_for=owner_tag(identity['account']), draft_id=submission_tag(identity['id']),
                     draft_ref=draft_reference(request.path, identity['account'], identity['id']),
                 )
             except (BadSignature, KeyError, TypeError, HTTPException, sqlite3.Error):
@@ -274,11 +284,13 @@ def create_app(cfg: Config | None = None) -> Flask:
                 error, saved_post = SAVED_NOT_REFRESHED[path], saved['post_id']
                 token = submission_token(path, owner['id'], submission_id)
                 draft.update(draft_state='published', draft_saved=True, draft_for=draft['draft_owner'],
+                             draft_id=submission_tag(submission_id),
                              draft_ref=draft_reference(path, owner['id'], submission_id))
         return render_template(
             'write.html' if story else 'submit.html', cfg=cfg, owner=owner, error=error, values=values or {},
             languages=LANGUAGES, csrf=csrf_token() if cfg.google_login_enabled else '',
-            submission_token=token, saved_post=saved_post, preview=preview, **draft,
+            submission_token=token, submission_tag=submission_token_tag(path, token),
+            saved_post=saved_post, preview=preview, **draft,
         ), status
 
     @app.post('/auth/draft')

@@ -166,6 +166,31 @@ def main(base, widths):
             sign_in(account='sibling')
             expect(page.locator('#title')).to_have_value('')
 
+            # Going back to an older refusal (the browser sends that form again) says nothing
+            # about the newer text, which another tab has published meanwhile.
+            sign_in(account='history'); fill()
+            older = page.locator('#story-form').evaluate('form => Object.fromEntries(new FormData(form))')
+            sign_in(account='history'); fill(); page.fill('#title', 'Newer story')
+            elsewhere()
+            page.route('**/write', lambda route: route.fulfill(status=204) if route.request.method == 'POST' else route.continue_())
+            publish(); page.wait_for_timeout(200); page.unroute('**/write')
+            page.evaluate("""data => { const form = document.createElement('form'); form.method = 'post'; form.action = '/write';
+                for (const [name, value] of Object.entries(data)) form.append(Object.assign(document.createElement('input'), { name, value }));
+                document.body.append(form); form.submit(); }""", dict(older, csrf='stale', action='publish'))
+            expect(page.locator('.error-page')).to_be_visible()
+            expect(page.locator('[data-draft-kept]:visible')).to_have_count(0)
+            page.goto(base + '/write?lang=en', wait_until='networkidle')
+            expect(page.locator('#title')).to_have_value('')
+
+            # Signing out in another tab ends this tab's draft too, even for the same account.
+            sign_in(account='twotabs'); fill(); expire(); publish()
+            expect(page.locator('[data-draft-kept]')).to_be_visible()
+            second = context.new_page()
+            second.goto(base + '/auth/sign-in?lang=en', wait_until='networkidle')
+            second.locator('[data-logout-form] button').click(); second.wait_for_load_state('networkidle'); second.close()
+            sign_in(account='twotabs')
+            expect(page.locator('#title')).to_have_value('')
+
             # The check itself failing never refills, and the text is still there next time.
             sign_in(account='offline'); fill(); expire(); publish()
             page.route('**/auth/draft', lambda route: route.abort())
