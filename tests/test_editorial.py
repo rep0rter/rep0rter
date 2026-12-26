@@ -90,7 +90,7 @@ def test_review_survives_new_unreviewed_snapshot_without_label_transfer(
         assert report['false_positive_labels'] == false_positives
         assert report['false_negative_labels'] == false_negatives
         assert report['live_selection_false_positive_labels'] == int(label == 'reject')
-        assert report['eligible_channel_size_coverage']['small_under_100'] == false_negatives
+        assert report['eligible_channel_size_coverage']['unknown'] == false_negatives
         assert store.conn.execute('SELECT reviewer_label FROM editorial_decisions WHERE id=?',
                                   (later,)).fetchone()[0] is None
 
@@ -218,6 +218,20 @@ def test_other_sources_and_future_rows_do_not_qualify_slack_shadow_window(tmp_pa
         assert result['shadow_observations'] == result['shadow_observation_dates'] == 1
         assert result['shadow_observation_span_days'] == 0
         assert not result['observation_complete']
+
+
+def test_eligible_and_shadow_coverage_agree_on_missing_size_and_boundaries(tmp_path):
+    with Store(tmp_path/'db') as store:
+        for index, members in enumerate((99, 100, 999, 1000, None)):
+            e = event('工作坊開放報名，歡迎一起來參與 https://example.test')
+            e.id = f'slack:C:{index}'
+            channel = Container('slack:C', 'slack', 'workshops', num_members=members) if members is not None else None
+            record_decision(store, e, channel, CFG, NOW, evaluate(e, channel, CFG, NOW), False, mode='shadow')
+        report = evaluation_report(store, NOW)
+        expected = {'small_under_100': 1, 'medium_under_1000': 2, 'large_1000_plus': 1, 'unknown': 1}
+        assert report['eligible_channel_size_coverage'] == expected
+        assert {k: v['observed_events'] for k, v in report['shadow_review_coverage'].items()} == expected
+        assert not report['observation_complete']
 
 
 def test_shadow_review_coverage_uses_exact_reviewed_source_mode_and_channel_size(tmp_path):
