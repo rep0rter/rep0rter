@@ -15,6 +15,7 @@ from ..slack_text import mention_names_from_html
 
 log = logging.getLogger(__name__)
 OVERLAP = 7200
+HEAD_PENDING = 'channel changed during catch-up; head scan pending'
 REFRESH_INTERVAL = 21600
 MAX_REPLY_REFRESH_QUEUE = 100
 # Version 1 only queried JSON; version 2 verifies filtered roots in month HTML.
@@ -253,7 +254,7 @@ def collect(store, days=2, max_channels=None, session=None, *, metrics=None, req
         changed = state.get('last_posted') != posted or state.get('total_messages') != channel.total_messages
         recent = posted is None or posted >= now - (days + 1) * 86400
         due = now - state.get('last_refresh', 0) >= REFRESH_INTERVAL
-        head_due = state.get('head_changed') and not state.get('pending_before')
+        head_due = state.get('error') == HEAD_PENDING
         if ((not state and recent) or (state and changed) or head_due or _budget_debt(state)
                 or (state.get('error') and now - state.get('last_attempt', 0) >= 3600) or (recent and due)):
             selected.append((channel, state, due))
@@ -305,7 +306,7 @@ def collect(store, days=2, max_channels=None, session=None, *, metrics=None, req
             page_allowance = min(30, max(1, session.remaining // (len(selected) - position)))
             raws, complete, error, resume_before = scan(session, channel.id, lower,
                 max_pages=page_allowance, start_before=state.get('pending_before'))
-            if not state.get('pending_before'):
+            if not state.get('pending_before') and (complete or resume_before):
                 next_state.pop('head_changed', None)
             events, authors = [], []
             for raw in raws:
@@ -324,7 +325,7 @@ def collect(store, days=2, max_channels=None, session=None, *, metrics=None, req
             if complete:
                 next_state.update(last_complete_ts=str(high), last_success=time.time(), pending_before=None, pending_lower=None, pending_high=None)
                 if next_state.get('head_changed'):
-                    next_state.update(gap=True, error='channel changed during catch-up; head scan pending')
+                    next_state.update(gap=True, error=HEAD_PENDING)
             else:
                 failures += 1
                 reasons[cid] = error

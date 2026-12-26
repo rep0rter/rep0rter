@@ -557,6 +557,24 @@ def test_changed_head_during_backfill_is_checked_on_the_next_run(tmp_path, monke
         assert health['catch_up']['completed_channels'] == 0
 
     now += 60
+    assert run()['after'] == '992700'  # no budget left to verify the empty page
+    with Store(tmp_path / 'db') as store:
+        assert read_state(store, 'slack:health')['catch_up']['pending_channels'] == 1
+
+    now += 60
+    session, transport = _budgeted_pages(monkeypatch, [], 1)
+    session.get.side_effect = RuntimeError('source unavailable')
+    with Store(tmp_path / 'db') as store:
+        inc.collect(store, session=transport)
+        assert session.get.call_count == 1
+        now += 60
+        monkeypatch.setattr(inc, 'refresh_root', lambda _, cid, ts, ids: store.get_event(f'slack:{cid}:{ts}'))
+        _, transport = _budgeted_pages(monkeypatch, [], 1)
+        inc.collect(store, session=transport)
+        assert transport.remaining == 1
+        assert read_state(store, 'slack:health')['catch_up']['pending_channels'] == 1
+
+    now += 3600
     assert run('1000050', '999900', '800000')['after'] == '992700'
     with Store(tmp_path / 'db') as store:
         assert store.event_count() == 3
