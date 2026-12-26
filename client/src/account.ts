@@ -205,16 +205,23 @@
     const fields = (form: HTMLFormElement) => [...form.querySelectorAll<Field>('input[name],textarea[name],select[name]')];
     void (async () => {
       try {
-        const response = await fetch(url, { signal: controller.signal, credentials: 'same-origin', cache: 'no-store' });
+        const target = new URL(url);
+        // A saved post that is waiting for the feed keeps its warning and retry in every language.
+        const { draftState, draftRef } = document.body.dataset;
+        if (draftState === 'published' && draftRef && document.querySelector('.form-notice--warning')) target.searchParams.set('saved', draftRef);
+        const response = await fetch(target, { signal: controller.signal, credentials: 'same-origin', cache: 'no-store' });
         if (!response.ok) throw Error('Account edition unavailable');
         const page = new DOMParser().parseFromString(await response.text(), 'text/html');
         if (!page.body.classList.contains('account-page') || page.documentElement.lang !== link.dataset.language) throw Error('Invalid account edition');
         if (controller !== request) return;
         if (document.querySelector('.project-form form') && !page.querySelector('.project-form form')) throw Error('Session changed; keep draft');
+        // Another account may have signed in from another tab. Nothing typed, signed or
+        // agreed to under the first account may move into the second one's form.
+        const sameOwner = (document.body.dataset.draftOwner || '') === (page.body.dataset.draftOwner || '');
         // Capture at commit time, so typing during a slow request is preserved too.
         const forms = [...document.querySelectorAll<HTMLFormElement>('main form')];
         const nextForms = [...page.querySelectorAll<HTMLFormElement>('main form')];
-        forms.forEach((form, index) => {
+        if (sameOwner) forms.forEach((form, index) => {
           const next = nextForms[index];
           // Buttons named action shadow form.action; read the URL attribute.
           if (!next || new URL(form.getAttribute('action') || location.href, location.href).pathname !== new URL(next.getAttribute('action') || url.href, url).pathname) return;
@@ -237,6 +244,8 @@
         // The new page's own answer: an old one may be about an earlier attempt or person.
         document.body.dataset.draftOwner = page.body.dataset.draftOwner || '';
         document.body.dataset.draftState = page.body.dataset.draftState || '';
+        document.body.dataset.draftFor = page.body.dataset.draftFor || '';
+        document.body.dataset.draftRef = page.body.dataset.draftRef || '';
         root.lang = page.documentElement.lang;
         document.title = page.title;
         history.replaceState(history.state, '', url);
@@ -421,16 +430,24 @@
 // this tab only, and offered back when its form opens again.
 (() => {
   type Field = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
-  interface Draft { path: string; at: number; owner: string; unpublished: boolean; values: Record<string, string> }
+  // reference is set only once the server has said this text was not saved.
+  interface Draft { path: string; at: number; owner: string; reference: string; values: Record<string, string> }
+  type Notice = '' | 'restored' | 'saved' | 'unchecked' | 'account';
   const key = 'rep0rter-draft';
   const lifetime = 3_600_000;
   // Never keep tokens, consent or a name that may belong to another account.
   const excluded = ['csrf', 'ui_language', 'submission_token', 'owner_confirmed', 'author'];
   const forms = '#story-form, #project-form';
-  let restored = false;
+  let shown: Notice = '';
+  let pageOwner: string | null = null;
+  let unusedToken = '';
+  let revision = 0;
   const pathOf = (form: HTMLFormElement) => new URL(form.getAttribute('action') || location.href, location.href).pathname;
   const fieldsOf = (form: HTMLFormElement) =>
     [...form.querySelectorAll<Field>('input[name],textarea[name],select[name]')].filter(field => !excluded.includes(field.name));
+  const inputOf = (form: HTMLFormElement, name: string) => form.querySelector<HTMLInputElement>(`input[name="${name}"]`);
+  const isBlank = (form: HTMLFormElement) =>
+    ['title', 'description'].every(name => !fieldsOf(form).find(field => field.name === name)?.value);
   const forget = () => { try { sessionStorage.removeItem(key); } catch { /* Nothing was kept. */ } };
   const keep = (draft: Draft) => { try { sessionStorage.setItem(key, JSON.stringify(draft)); } catch { /* Keeping a draft is optional. */ } };
   const read = (): Draft | null => {
@@ -440,54 +457,93 @@
       return draft;
     } catch { return null; }
   };
+  const show = (kind: Notice) => {
+    shown = kind;
+    const notice = document.querySelector<HTMLElement>('[data-draft-notice]');
+    if (!notice) return;
+    const text = notice.querySelector('p');
+    if (text) text.textContent = kind ? notice.dataset[kind] || '' : '';
+    const discard = notice.querySelector<HTMLElement>('[data-draft-discard]');
+    if (discard) discard.hidden = kind !== 'restored';
+    notice.hidden = !kind;
+  };
   document.addEventListener('submit', event => {
     const form = event.target as HTMLFormElement;
     if (form.matches('[data-logout-form]')) { forget(); return; }
     if (!form.matches(forms) || event.defaultPrevented) return;
     keep({
-      path: pathOf(form), at: Date.now(), owner: document.body.dataset.draftOwner || '', unpublished: false,
+      path: pathOf(form), at: Date.now(), owner: document.body.dataset.draftOwner || '', reference: '',
       values: Object.fromEntries(fieldsOf(form).map(field => [field.name, field.value])),
     });
   });
+  // The answer that marked this text "not saved" may be old: another tab can have
+  // published it since. Ask again, and refill only with the original submission id.
+  const restore = async (draft: Draft, form: HTMLFormElement) => {
+    const current = ++revision;
+    let answer: { state?: string; submission_token?: string } = {};
+    try {
+      const response = await fetch('/auth/draft', {
+        method: 'POST', credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(8000),
+        body: new URLSearchParams({ csrf: inputOf(form, 'csrf')?.value || '', form: draft.path, reference: draft.reference }),
+      });
+      if (response.ok) answer = await response.json();
+    } catch { /* Handled below: an unanswered check never refills the form. */ }
+    if (current !== revision || !form.isConnected) return;
+    if (answer.state === 'published') { forget(); show('saved'); return; }
+    if (answer.state === 'refused') { forget(); return; }
+    const token = inputOf(form, 'submission_token');
+    if (answer.state !== 'unpublished' || !answer.submission_token || !token) { show('unchecked'); return; }
+    // Something typed while the check was running wins over the kept text.
+    if (!isBlank(form)) return;
+    unusedToken = token.value;
+    token.value = answer.submission_token;
+    fieldsOf(form).forEach(field => { const value = draft.values[field.name]; if (value) field.value = value; });
+    show('restored');
+  };
   const sync = () => {
+    revision += 1;
+    const { draftState, draftOwner = '', draftFor, draftRef } = document.body.dataset;
+    const form = document.querySelector<HTMLFormElement>(forms);
+    const changed = pageOwner !== null && pageOwner !== draftOwner;
+    if (changed) unusedToken = '';
+    show(changed ? (pageOwner && form ? 'account' : '') : shown);
+    pageOwner = draftOwner;
     const draft = read();
     if (!draft) return;
     if (!document.body.classList.contains('account-page')) {
       // Reaching a reader page means the story went out, or its fate is unknown:
       // offering it again could publish it twice.
-      if (!draft.unpublished) forget();
+      if (!draft.reference) forget();
       return;
     }
-    const form = document.querySelector<HTMLFormElement>(forms);
-    const ownForm = form && pathOf(form) === draft.path ? form : null;
-    // The server knows whether this text was saved; only its "unpublished" makes
-    // a draft safe to offer again. Another account never receives it.
-    const { draftState, draftOwner } = document.body.dataset;
-    if (draftState === 'published' || (draftOwner && draftOwner !== draft.owner)) { forget(); return; }
-    if (!draft.unpublished && draftState === 'unpublished') {
-      draft.unpublished = true;
+    // Saved, sent under another account, or read by another account: drop it.
+    if (draftState === 'published' || draftState === 'foreign' || (draftOwner && draftOwner !== draft.owner)) { forget(); return; }
+    if (draftState === 'unpublished') {
+      if (!draftRef || !draftFor || draftFor !== draft.owner) { forget(); return; }
+      draft.reference = draftRef;
       keep(draft);
     }
-    if (!draft.unpublished) return;
+    if (!draft.reference) return;
     document.querySelectorAll<HTMLElement>('[data-draft-kept]').forEach(note => { note.hidden = note.dataset.draftKept !== draft.path; });
-    const notice = document.querySelector<HTMLElement>('[data-draft-notice]');
-    if (!ownForm || !notice) return;
-    const fields = fieldsOf(ownForm);
-    const blank = ['title', 'description'].every(name => !fields.find(field => field.name === name)?.value);
-    if (blank && (draft.values.title || draft.values.description)) {
-      fields.forEach(field => { const value = draft.values[field.name]; if (value) field.value = value; });
-      restored = true;
-    }
-    notice.hidden = !restored;
+    if (!form || pathOf(form) !== draft.path || !document.querySelector('[data-draft-notice]')) return;
+    if (isBlank(form) && (draft.values.title || draft.values.description)) void restore(draft, form);
   };
   document.addEventListener('click', event => {
     if (!(event.target as Element | null)?.closest('[data-draft-discard]')) return;
     const form = document.querySelector<HTMLFormElement>(forms);
     forget();
-    restored = false;
-    if (form) fieldsOf(form).forEach(field => { if (field instanceof HTMLSelectElement) field.selectedIndex = 0; else field.value = ''; });
-    document.querySelectorAll<HTMLElement>('[data-draft-notice]').forEach(notice => { notice.hidden = true; });
-    form?.querySelector<HTMLElement>('input:not([type=hidden])')?.focus();
+    show('');
+    if (!form) return;
+    fieldsOf(form).forEach(field => { if (field instanceof HTMLSelectElement) field.selectedIndex = 0; else field.value = ''; });
+    // What comes next is a different post: its own id, name and consent.
+    const token = inputOf(form, 'submission_token');
+    if (token && unusedToken) token.value = unusedToken;
+    unusedToken = '';
+    const author = inputOf(form, 'author');
+    if (author) author.value = author.defaultValue;
+    const consent = inputOf(form, 'owner_confirmed');
+    if (consent) consent.checked = false;
+    form.querySelector<HTMLElement>('input:not([type=hidden])')?.focus();
   });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', sync, { once: true });
   else sync();

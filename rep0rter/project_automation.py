@@ -60,7 +60,12 @@ def validate(form):
         template = form.get(key, default).strip()
         if not template or len(template) > maximum:
             raise projects.SubmissionError(f'The {key.replace("_", " ")} must contain 1–{maximum} characters.')
-        render_template_text(template, {key: 'Example' for key in FIELDS})
+        try:
+            render_template_text(template, {key: 'Example' for key in FIELDS})
+        except projects.SubmissionError:
+            if key != 'headline_template':
+                raise
+            raise projects.SubmissionError('The headline template supports only $project, $title, $summary and $url. Use $$ for a dollar sign.') from None
         values[key] = template
     return values
 

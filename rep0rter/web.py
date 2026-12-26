@@ -31,6 +31,15 @@ from .publishers import site
 from .store import Store
 
 SESSION_SECONDS = 12 * 3600
+# Reader pages put these short codes in their addresses.
+PUBLIC_LANGUAGE_CODES = {'ZH': 'zh-TW', 'EN': 'en', 'JA': 'ja', 'KO': 'ko'}
+SUBMISSION_SALTS = {'/write': 'story-submission', '/submit': 'project-submission'}
+SAVED_NOT_REFRESHED = {
+    '/write': 'Your story is saved, but the feed could not refresh yet. '
+              'Retry publishing to refresh it, or wait for the next scheduled update.',
+    '/submit': 'Your project is saved, but the feed could not refresh yet. '
+               'Retry publishing to refresh it, or wait for the next scheduled update.',
+}
 
 
 def _hash(value: str) -> str:
@@ -108,7 +117,8 @@ def create_app(cfg: Config | None = None) -> Flask:
         if 'error_language' in g:
             return g.error_language
         value = request.values.get('ui_language') or request.args.get('lang') or session.get('ui_language', 'en')
-        return {'ZH': 'zh-TW', 'EN': 'en', 'JA': 'ja', 'KO': 'ko'}.get(value, value) if value in (*LANGUAGES, 'ZH', 'EN', 'JA', 'KO') else 'en'
+        value = PUBLIC_LANGUAGE_CODES.get(value, value)
+        return value if value in LANGUAGES else 'en'
 
     def reader_return(value):
         # Only reader pages, never an external URL or an auth/action endpoint.
@@ -193,25 +203,54 @@ def create_app(cfg: Config | None = None) -> Flask:
             return redirect(target, code=303)
         return sign_in_page(destination=destination, values=values, status=200 if cfg.google_login_enabled else 503)
 
+    def owner_tag(account_id):
+        # Lets a tab tell accounts apart without learning an account id.
+        return hmac.new(cfg.web_secret_key.encode(), f'draft:{account_id}'.encode(), hashlib.sha256).hexdigest()[:24]
+
+    def submission_token(path, account_id, submission_id):
+        return URLSafeTimedSerializer(cfg.web_secret_key, salt=SUBMISSION_SALTS[path]).dumps(
+            {'account': account_id, 'id': submission_id})
+
+    def saved_submission(submission_id):
+        return store().conn.execute('SELECT account_id, post_id FROM project_submissions WHERE event_id=?',
+                                    (f'project:{submission_id}',)).fetchone()
+
+    def draft_reference(path, account_id, submission_id):
+        # Names one submission so it can be checked again later. It cannot sign in or publish.
+        return URLSafeTimedSerializer(cfg.web_secret_key, salt='draft-reference').dumps(
+            {'form': path, 'owner': owner_tag(account_id), 'id': submission_id})
+
+    def referenced_submission(reference, path, owner):
+        """The submission id a reference names, only for the form and account it was made for."""
+        try:
+            value = URLSafeTimedSerializer(cfg.web_secret_key, salt='draft-reference').loads(
+                reference, max_age=SESSION_SECONDS)
+            if value['form'] == path and hmac.compare_digest(value['owner'], owner_tag(owner['id'])):
+                return value['id']
+        except (BadSignature, KeyError, TypeError):
+            pass
+        return None
+
     def draft_context(owner):
         # Whether the text just sent is already saved, decided here from its signed id:
         # the browser may offer it again only when the answer is a certain "no".
-        context = {}
-        if owner:
-            # Lets a tab give a kept draft back to its author only; reveals no account id.
-            context['draft_owner'] = hmac.new(cfg.web_secret_key.encode(), f"draft:{owner['id']}".encode(),
-                                              hashlib.sha256).hexdigest()[:24]
-        if request.method == 'POST' and request.path in ('/write', '/submit'):
+        context = {'draft_owner': owner_tag(owner['id'])} if owner else {}
+        if request.method == 'POST' and request.path in SUBMISSION_SALTS:
             try:
                 # The age is ignored on purpose: an expired form may have been saved earlier.
                 identity = URLSafeTimedSerializer(
-                    cfg.web_secret_key, salt='story-submission' if request.path == '/write' else 'project-submission',
+                    cfg.web_secret_key, salt=SUBMISSION_SALTS[request.path],
                 ).loads(request.form.get('submission_token', ''))
-                saved = store().conn.execute('SELECT account_id FROM project_submissions WHERE event_id=?',
-                                             (f"project:{identity['id']}",)).fetchone()
-                context['draft_state'] = 'published' if saved else 'unpublished'
-                # Without a sign-in the form itself is the evidence; otherwise it must be this account's.
-                context['draft_saved'] = bool(saved and (not owner or saved['account_id'] == owner['id']))
+                if owner and identity['account'] != owner['id']:
+                    # Someone else's form: nothing about it may be kept for this account.
+                    context['draft_state'] = 'foreign'
+                    return context
+                saved = saved_submission(identity['id'])
+                context.update(
+                    draft_state='published' if saved else 'unpublished', draft_saved=bool(saved),
+                    draft_for=owner_tag(identity['account']),
+                    draft_ref=draft_reference(request.path, identity['account'], identity['id']),
+                )
             except (BadSignature, KeyError, TypeError, HTTPException, sqlite3.Error):
                 pass  # Unknown: the browser never offers the text again.
         return context
@@ -222,18 +261,41 @@ def create_app(cfg: Config | None = None) -> Flask:
             destination = '/write' if story else '/projects' if request.path.startswith('/projects') else '/submit'
             return sign_in_page(error=error, status=status, destination=destination, values=values,
                                 draft=draft_context(None) if cfg.google_login_enabled else {})
-        token = None
-        if owner:
-            # A signed, account-bound id makes resubmission safe across tabs,
-            # request races, lost responses and failed site builds.
-            token = request.form.get('submission_token') or URLSafeTimedSerializer(
-                cfg.web_secret_key, salt='story-submission' if story else 'project-submission'
-            ).dumps({'account': owner['id'], 'id': uuid.uuid4().hex})
+        path = '/write' if story else '/submit'
+        draft = draft_context(owner)
+        # A signed, account-bound id makes resubmission safe across tabs,
+        # request races, lost responses and failed site builds.
+        token = request.form.get('submission_token') or submission_token(path, owner['id'], uuid.uuid4().hex)
+        if request.method == 'GET' and request.args.get('saved'):
+            # The "saved, but the feed could not refresh" page in another language.
+            submission_id = referenced_submission(request.args['saved'], path, owner)
+            saved = saved_submission(submission_id) if submission_id else None
+            if saved and saved['account_id'] == owner['id']:
+                error, saved_post = SAVED_NOT_REFRESHED[path], saved['post_id']
+                token = submission_token(path, owner['id'], submission_id)
+                draft.update(draft_state='published', draft_saved=True, draft_for=draft['draft_owner'],
+                             draft_ref=draft_reference(path, owner['id'], submission_id))
         return render_template(
             'write.html' if story else 'submit.html', cfg=cfg, owner=owner, error=error, values=values or {},
             languages=LANGUAGES, csrf=csrf_token() if cfg.google_login_enabled else '',
-            submission_token=token, saved_post=saved_post, preview=preview, **draft_context(owner),
+            submission_token=token, saved_post=saved_post, preview=preview, **draft,
         ), status
+
+    @app.post('/auth/draft')
+    def check_draft():
+        """Before a kept draft is filled in: is that very submission still unsaved, and this account's?"""
+        owner = account() if cfg.google_login_enabled else None
+        if not owner:
+            abort(401)
+        check_csrf()
+        path = request.form.get('form')
+        submission_id = referenced_submission(request.form.get('reference', ''), path, owner) if path in SUBMISSION_SALTS else None
+        if not submission_id:
+            return {'state': 'refused'}
+        if saved_submission(submission_id):
+            return {'state': 'published'}
+        # Keep the original id: if another tab publishes it meanwhile, it still becomes one post.
+        return {'state': 'unpublished', 'submission_token': submission_token(path, owner['id'], submission_id)}
 
     def error_language(status):
         # A form keeps the language it was shown in. An oversized body cannot be read again.
@@ -245,6 +307,7 @@ def create_app(cfg: Config | None = None) -> Flask:
                 pass
         edition = re.search(r'/index\.(zh-TW|ja|ko)\.html$', request.path)
         value = request.args.get('lang') or (edition[1] if edition else session.get('ui_language', 'en'))
+        value = PUBLIC_LANGUAGE_CODES.get(value, value)
         return value if value in LANGUAGES else 'en'
 
     @app.errorhandler(HTTPException)
@@ -347,9 +410,8 @@ def create_app(cfg: Config | None = None) -> Flask:
             site.build(store(), cfg)
         except Exception:
             app.logger.error('Site build failed after saving community story %s', post_id)
-            return form_page(story=True, error='Your story is saved, but the feed could not refresh yet. '
-                             'Retry publishing to refresh it, or wait for the next scheduled update.',
-                             status=503, values=request.form, saved_post=post_id)
+            return form_page(story=True, error=SAVED_NOT_REFRESHED['/write'], status=503,
+                             values=request.form, saved_post=post_id)
         return redirect(f'/posts/{post_id}/index.html', code=303)
 
     @app.post('/auth/google')
@@ -472,9 +534,8 @@ def create_app(cfg: Config | None = None) -> Flask:
         except Exception:
             # The post is already durable. A retry rebuilds without inserting again.
             app.logger.error('Site build failed after saving project post %s', post_id)
-            return form_page(error='Your project is saved, but the feed could not refresh yet. '
-                                   'Retry publishing to refresh it, or wait for the next scheduled update.',
-                             status=503, values=request.form, saved_post=post_id)
+            return form_page(error=SAVED_NOT_REFRESHED['/submit'], status=503,
+                             values=request.form, saved_post=post_id)
         return redirect(f'/posts/{post_id}/{page_name(values["language"])}', code=303)
 
     @app.get('/healthz')
@@ -543,7 +604,7 @@ def create_app(cfg: Config | None = None) -> Flask:
                                   (owner['id'],)).fetchall()
         return render_template('projects.html', cfg=cfg, owner=owner, projects=managed, values=values,
                                project_id=project_id, languages=LANGUAGES, csrf=csrf_token(),
-                               error=error, preview=preview, saved=saved,
+                               error=error, preview=preview, saved=saved, draft_owner=owner_tag(owner['id']),
                                saved_notice=request.args.get('saved') == '1'), status
 
     @app.get('/')

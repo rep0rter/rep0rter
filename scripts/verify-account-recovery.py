@@ -22,6 +22,7 @@ def main(base, widths):
                 continue
             context = browser.new_context(viewport={'width': width, 'height': height}, locale='en-US')
             page = context.new_page()
+            page.set_default_timeout(10000)
             errors = []
             page.on('pageerror', lambda error: errors.append(str(error)))
 
@@ -103,11 +104,95 @@ def main(base, widths):
             expect(page.locator('#title')).to_have_value('')
 
             # Another person signs in from another tab, then this tab changes language.
+            def visitor_arrives():
+                page.request.get(f'{base}/__preview/sign-in?account=visitor-{width}&next=/write')
+
+            def send(form):
+                page.locator(f'{form} button[type=submit]').last.click()
+
             fill(); context.clear_cookies(); publish()
             expect(page.locator('[data-draft-kept]')).to_be_visible()
-            page.request.get(f'{base}/__preview/sign-in?account=visitor-{width}&next=/write')
-            switch('ja')
+            visitor_arrives(); switch('ja')
             expect(page.locator('#title')).to_have_value('')
+
+            # Previewed or refilled here, published from another tab.
+            def elsewhere(form='#story-form'):
+                data = page.locator(form).evaluate('form => Object.fromEntries(new FormData(form))')
+                page.request.post(base + page.locator(form).get_attribute('action'), form=dict(data, action='publish'))
+
+            for path, form in (('/write', '#story-form'), ('/submit', '#project-form')):
+                def fill_form():
+                    fill()
+                    if path == '/submit':
+                        page.fill('#url', 'https://example.org/tools')
+
+                # An open, filled-in form: nothing in it moves to the visitor.
+                sign_in(f'{path}%3Flang%3Den'); fill_form(); page.fill('#author', 'Writer pen name')
+                token = page.locator('[name=submission_token]').input_value()
+                visitor_arrives(); switch('ko')
+                expect(page.locator('#title')).to_have_value('')
+                expect(page.locator('#description')).to_have_value('')
+                expect(page.locator('[name=owner_confirmed]')).not_to_be_checked()
+                assert page.locator('#author').input_value() != 'Writer pen name'
+                assert page.locator('[name=submission_token]').input_value() != token
+                expect(page.locator('[data-draft-notice]')).to_contain_text('계정'); no_overflow()
+                # Sending the first person's open form as the visitor keeps nothing either.
+                sign_in(f'{path}%3Flang%3Den'); fill_form(); visitor_arrives()
+                send(form); page.wait_for_load_state('networkidle')
+                expect(page.locator('[data-draft-kept]:visible')).to_have_count(0)
+                assert page.evaluate("sessionStorage.getItem('rep0rter-draft')") is None
+                page.goto(f'{base}{path}?lang=en', wait_until='networkidle')
+                expect(page.locator('#title')).to_have_value('')
+
+                # Refilled first, then published from the old tab: sending again is the same post.
+                sign_in(f'{path}%3Flang%3Den', account='twice'); fill_form()
+                page.evaluate(f"document.querySelector('{form} [name=csrf]').value = 'stale'")
+                send(form); page.wait_for_load_state('networkidle')
+                page.goto(f'{base}{path}?lang=en', wait_until='networkidle')
+                expect(page.locator('#title')).to_have_value(TITLE)
+                page.check('[name=owner_confirmed]')
+                data = page.locator(form).evaluate('form => Object.fromEntries(new FormData(form))')
+                other_tab = page.request.post(base + path, form=dict(data, action='publish')).url
+                send(form); page.wait_for_url('**/posts/**')
+                assert urlsplit(page.url).path == urlsplit(other_tab).path, 'published twice'
+
+            # The old preview offers nothing once another tab has published it.
+            sign_in(account='sibling'); fill()
+            page.locator('#story-form button[value=preview]').click(); page.wait_for_load_state('networkidle')
+            elsewhere()
+            page.goto(base + '/write?lang=en', wait_until='networkidle')
+            expect(page.locator('[data-draft-notice]')).to_contain_text('already saved')
+            expect(page.locator('#title')).to_have_value('')
+            sign_in(account='sibling')
+            expect(page.locator('#title')).to_have_value('')
+
+            # The check itself failing never refills, and the text is still there next time.
+            sign_in(account='offline'); fill(); expire(); publish()
+            page.route('**/auth/draft', lambda route: route.abort())
+            page.goto(base + '/write?lang=en', wait_until='networkidle')
+            expect(page.locator('[data-draft-notice]')).to_contain_text('could not check')
+            expect(page.locator('#title')).to_have_value('')
+            page.unroute('**/auth/draft'); page.reload(wait_until='networkidle')
+            expect(page.locator('#title')).to_have_value(TITLE)
+            # Clearing starts a different post: no consent, name or id left over.
+            token = page.locator('[name=submission_token]').input_value()
+            name = page.locator('#author').input_value()
+            page.fill('#author', 'Writer pen name'); page.check('[name=owner_confirmed]')
+            page.locator('[data-draft-discard]').click()
+            expect(page.locator('#author')).to_have_value(name)
+            expect(page.locator('[name=owner_confirmed]')).not_to_be_checked()
+            assert page.locator('[name=submission_token]').input_value() != token
+
+            # Saved, feed not refreshed: warning and retry survive a language change.
+            sign_in(account='waiting'); fill()
+            page.request.get(base + '/__preview/fail-next-build'); publish()
+            for language in ('ko', 'ja'):
+                switch(language)
+                expect(page.locator('.form-notice--warning button')).to_be_visible()
+                expect(page.locator('#title')).to_have_value(TITLE)
+                assert 'saved=' not in page.url
+            page.locator('.form-notice--warning button').click(); page.wait_for_url('**/posts/**')
+            sign_in()
 
             # A lost response has an unknown fate, so the text is not offered again.
             fill()

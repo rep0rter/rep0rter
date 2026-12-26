@@ -23,7 +23,7 @@ def raised_messages():
                 'Could not read this source. Check the public repository or RSS 2.0 URL; the next scheduled check will retry.',
                 'Headline is required and must be at most 160 characters.',
                 'Project name must be at most 160 characters.',
-                'The summary template must contain 1–3000 characters.'}
+                'The summary template must contain 1–3000 characters.', *web_module.SAVED_NOT_REFRESHED.values()}
     for name in ('community.py', 'projects.py', 'project_automation.py', 'hashtags.py', 'web.py'):
         for node in ast.walk(ast.parse((PACKAGE / name).read_text(encoding='utf-8'))):
             if not isinstance(node, ast.Call):
@@ -153,7 +153,8 @@ def test_only_text_that_was_not_saved_is_safe_to_offer_again(web, monkeypatch, p
     # Someone else's token is not described as this person's own saved post.
     other, _ = login(web, monkeypatch, claims={'sub': 'someone-else'})
     foreign = other.post(path, data=dict(unsent, csrf=fields(other.get(path))['csrf']))
-    assert foreign.status_code == 403 and body(foreign)['data-draft-state'] == 'published'
+    assert foreign.status_code == 403 and body(foreign)['data-draft-state'] == 'foreign'
+    assert 'data-draft-ref' not in body(foreign).attrs
     assert BeautifulSoup(foreign.text, 'html.parser').h1.text == PAGE_COPY['en']['expired'][0]
     with Store(web[1].db_path) as store:
         assert store.conn.execute('SELECT COUNT(*) FROM posts').fetchone()[0] == 1
@@ -170,6 +171,91 @@ def test_signed_out_submission_is_kept_for_its_own_account_only(web, monkeypatch
         assert owner not in store.conn.execute('SELECT id FROM project_accounts').fetchone()[0]
     second, _ = login(web, monkeypatch, claims={'sub': 'someone-else'})
     assert body(second.get('/write'))['data-draft-owner'] != owner
+
+
+def check(client, answer, path, **changes):
+    page = body(client.get(path))
+    data = {'csrf': page.select_one('[name=csrf]')['value'], 'form': path, 'reference': answer['data-draft-ref']}
+    return client.post('/auth/draft', data=dict(data, **changes))
+
+
+@pytest.mark.parametrize('path, make', [('/write', story_form), ('/submit', post_form)])
+def test_kept_draft_is_checked_again_and_keeps_its_submission_id(web, monkeypatch, path, make):
+    client, _ = login(web, monkeypatch)
+    form = make(client)
+    answer = body(client.post(path, data=dict(form, csrf='stale')))
+    assert answer['data-draft-for'] == body(client.get(path))['data-draft-owner']
+    checked = check(client, answer, path)
+    assert checked.json['state'] == 'unpublished' and checked.headers['Cache-Control'] == 'no-store'
+    # The refilled form and the old tab are one submission, whichever is sent first.
+    refilled = dict(make(client), submission_token=checked.json['submission_token'])
+    first, second = client.post(path, data=form), client.post(path, data=refilled)
+    assert first.status_code == second.status_code == 303 and first.location == second.location
+    with Store(web[1].db_path) as store:
+        assert store.conn.execute('SELECT COUNT(*) FROM posts').fetchone()[0] == 1
+    assert check(client, answer, path).json == {'state': 'published'}
+
+
+def test_draft_check_answers_only_its_own_account_and_form(web, monkeypatch):
+    client, _ = login(web, monkeypatch)
+    answer = body(client.post('/write', data=story_form(client, csrf='stale')))
+    refused = {'state': 'refused'}
+    assert check(client, answer, '/submit').json == refused
+    assert check(client, answer, '/write', reference='forged').json == refused
+    assert check(client, answer, '/write', reference=fields(client.get('/write'))['submission_token']).json == refused
+    assert check(client, answer, '/write', form='/projects').json == refused
+    assert check(client, answer, '/write', csrf='stale').status_code == 400
+    # A reference is not a submission: it can never publish.
+    assert client.post('/write', data=story_form(client, submission_token=answer['data-draft-ref'])).status_code == 400
+    other, _ = login(web, monkeypatch, claims={'sub': 'someone-else'})
+    assert check(other, answer, '/write').json == refused
+    assert web[0].test_client().post('/auth/draft', data={'form': '/write'}).status_code == 401
+
+
+@pytest.mark.parametrize('path, make', [('/write', story_form), ('/submit', post_form)])
+def test_saved_post_keeps_its_warning_and_retry_in_another_language(web, monkeypatch, path, make):
+    client, _ = login(web, monkeypatch)
+    monkeypatch.setattr(site, 'build', lambda *args: 1 / 0)
+    saved = body(client.post(path, data=make(client)))
+    korean = body(client.get(path, query_string={'lang': 'ko', 'saved': saved['data-draft-ref']}))
+    message = explain(web_module.SAVED_NOT_REFRESHED[path], 'ko').text
+    assert korean.select_one('.form-notice--warning p').text == message
+    retry = ACCOUNT_COPY['ko']['retry_story' if path == '/write' else 'retry_project']
+    assert [button.text for button in korean.select('main button')].count(retry) == 2
+    assert korean['data-draft-state'] == 'published' and korean['data-draft-ref']
+    # Its form is still the saved submission, so retrying cannot add a second post.
+    token = korean.select_one('[name=submission_token]')['value']
+    assert client.post(path, data=make(client, submission_token=token)).status_code == 503
+    with Store(web[1].db_path) as store:
+        assert store.conn.execute('SELECT COUNT(*) FROM posts').fetchone()[0] == 1
+    other, _ = login(web, monkeypatch, claims={'sub': 'someone-else'})
+    foreign = body(other.get(path, query_string={'saved': saved['data-draft-ref']}))
+    assert not foreign.select('.form-notice--warning') and 'data-draft-state' not in foreign.attrs
+
+
+def test_preview_of_a_saved_story_does_not_claim_it_is_unpublished(web, monkeypatch):
+    client, _ = login(web, monkeypatch)
+    form = story_form(client, action='preview')
+    assert body(client.post('/write', data=form)).select_one('#preview-title').text == ACCOUNT_COPY['en']['preview_unpublished']
+    assert client.post('/write', data=dict(form, action='publish')).status_code == 303
+    assert body(client.post('/write', data=form)).select_one('#preview-title').text == PAGE_COPY['en']['already_saved']
+
+
+@pytest.mark.parametrize('code, language', [('ZH', 'zh-TW'), ('JA', 'ja'), ('KO', 'ko'), ('EN', 'en')])
+def test_missing_page_understands_the_codes_reader_addresses_use(web, code, language):
+    page = BeautifulSoup(web[0].test_client().get(f'/posts/424242/index.html?lang={code}').text, 'html.parser')
+    assert page.html['lang'] == language and page.h1.text == PAGE_COPY[language]['missing'][0]
+
+
+@pytest.mark.parametrize('field', ['headline_template', 'summary_template'])
+def test_template_errors_point_at_the_template_that_caused_them(web, monkeypatch, field):
+    client, _ = login(web, monkeypatch)
+    response = client.post('/projects', data=dict(
+        fields(client.get('/projects')), title='Map', url='https://example.test', author='Maintainer', language='en',
+        source_kind='github', source_url='team/map', interval_hours='6', headline_template='$project: $title',
+        summary_template='$summary', owner_confirmed='yes', action='preview', ui_language='zh-TW') | {field: 'Bad $unknown'})
+    notice = body(response).select_one('.form-notice[role=alert]')
+    assert response.status_code == 400 and notice['data-error-field'] == field and '$unknown' not in notice.text
 
 
 def test_reads_refused_by_the_protocol_do_not_talk_about_publishing(web, monkeypatch):

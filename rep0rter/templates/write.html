@@ -7,7 +7,7 @@
   {% if error %}<div class="form-notice{% if saved_post %} form-notice--warning{% endif %}" role="alert"{% if explain(error).field %} data-error-field="{{ explain(error).field }}"{% endif %}><p>{{ explain(error).text }}</p>{% if saved_post %}<button type="submit" form="story-form" name="action" value="publish" data-busy-label="{{ account_copy.busy_publish }}">{{ account_copy.retry_story }}</button>{% endif %}</div>{% endif %}
   {% if preview %}
   <section class="story-preview" aria-labelledby="preview-title">
-    <div class="preview-head"><p class="eyebrow" id="preview-title">{{ account_copy.preview_unpublished }}</p><div class="preview-actions"><a class="button button-secondary" href="#project_name" data-edit-story>{{ ui.icon('write') }}{{ account_copy.edit_story }}</a><button type="submit" form="story-form" name="action" value="publish" data-busy-label="{{ account_copy.busy_publish }}">{{ account_copy.retry_story if saved_post else account_copy.publish_story }}</button></div></div>
+    <div class="preview-head"><p class="eyebrow" id="preview-title">{{ error_copy.already_saved if draft_saved else account_copy.preview_unpublished }}</p><div class="preview-actions"><a class="button button-secondary" href="#project_name" data-edit-story>{{ ui.icon('write') }}{{ account_copy.edit_story }}</a><button type="submit" form="story-form" name="action" value="publish" data-busy-label="{{ account_copy.busy_publish }}">{{ account_copy.retry_story if saved_post or draft_saved else account_copy.publish_story }}</button></div></div>
     <p class="story-badge">{{ account_copy.self_reported }}{% if preview.project_name %} · {{ preview.project_name }}{% endif %}</p>
     <h2>{{ preview.title }}</h2><p class="project-preview">{{ preview.description }}</p>
     {% if preview.take_part %}<p class="project-preview"><strong>{{ account_copy.take_part }}</strong><br>{{ preview.take_part }}</p>{% endif %}
@@ -17,7 +17,7 @@
     {% if preview.original %}<blockquote class="preview-original" dir="auto">{{ preview.original }}</blockquote>{% endif %}
   </section>
   {% endif %}
-  {% if not error and not preview %}<div class="form-notice draft-notice" role="status" data-draft-notice hidden><p>{{ error_copy.draft_restored }}</p><button type="button" class="quiet-button" data-draft-discard>{{ error_copy.draft_discard }}</button></div>{% endif %}
+  {% if not error and not preview %}<div class="form-notice draft-notice" role="status" data-draft-notice data-restored="{{ error_copy.draft_restored }}" data-saved="{{ error_copy.draft_saved }}" data-unchecked="{{ error_copy.draft_unchecked }}" data-account="{{ error_copy.draft_account_changed }}" hidden><p></p><button type="button" class="quiet-button" data-draft-discard>{{ error_copy.draft_discard }}</button></div>{% endif %}
   <article class="project-form">
     <p>{{ account_copy.english_notice }}</p>
     <form action="{{ url_for('write_story') }}" method="post" id="story-form">
@@ -44,7 +44,7 @@
       <label for="author">{{ account_copy.author }}</label>
       <input id="author" name="author" value="{{ values.get('author', owner.name) }}" required maxlength="100" autocomplete="nickname">
       <label class="owner-confirmation"><input type="checkbox" name="owner_confirmed" value="yes" required{% if values.get('owner_confirmed') == 'yes' %} checked{% endif %}><span>{{ account_copy.story_consent }}</span></label>
-      <div class="form-actions"><button type="submit" name="action" value="preview" class="quiet-button" data-busy-label="{{ account_copy.busy_preview }}">{{ account_copy.preview_story }}</button><button type="submit" name="action" value="publish" data-busy-label="{{ account_copy.busy_publish }}">{{ account_copy.retry_story if saved_post else account_copy.publish_story }}</button></div>
+      <div class="form-actions"><button type="submit" name="action" value="preview" class="quiet-button" data-busy-label="{{ account_copy.busy_preview }}">{{ account_copy.preview_story }}</button><button type="submit" name="action" value="publish" data-busy-label="{{ account_copy.busy_publish }}">{{ account_copy.retry_story if saved_post or draft_saved else account_copy.publish_story }}</button></div>
       <p class="form-help form-fine-print">{{ account_copy.story_limit }}</p>
     </form>
   </article>

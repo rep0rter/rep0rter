@@ -111,6 +111,10 @@ _MESSAGES = {
         'summary_template', '範本只支援 $project、$title、$summary 與 $url。要顯示錢字號請用 $$。',
         'テンプレートで使えるのは $project、$title、$summary、$url だけです。ドル記号は $$ と入力してください。',
         '템플릿에는 $project, $title, $summary, $url만 사용할 수 있습니다. 달러 기호는 $$로 입력하세요.'),
+    'The headline template supports only $project, $title, $summary and $url. Use $$ for a dollar sign.': (
+        'headline_template', '標題範本只支援 $project、$title、$summary 與 $url。要顯示錢字號請用 $$。',
+        '見出しのテンプレートで使えるのは $project、$title、$summary、$url だけです。ドル記号は $$ と入力してください。',
+        '제목 템플릿에는 $project, $title, $summary, $url만 사용할 수 있습니다. 달러 기호는 $$로 입력하세요.'),
     'Project not found.': ('', '找不到這個專案。', 'プロジェクトが見つかりません。', '프로젝트를 찾을 수 없습니다.'),
     'You can manage up to ten projects.': (
         '', '最多可以管理十個專案。', '管理できるプロジェクトは 10 件までです。', '프로젝트는 최대 10개까지 관리할 수 있습니다.'),
@@ -191,6 +195,10 @@ PAGE_COPY = {
         'reopen': 'Open the form again', 'sign_in_again': 'Go to sign-in',
         'draft_kept': 'Your text is still saved in this tab. It will be filled in when the form opens.',
         'draft_restored': 'We filled in the text you had not published yet. Check it, then confirm below.',
+        'draft_saved': 'This text is already saved, so it was not filled in again. It is in the feed, or will be after the next update.',
+        'draft_unchecked': 'We could not check your kept text just now. Reload this page to try again.',
+        'draft_account_changed': 'The signed-in account changed, so this form was cleared.',
+        'already_saved': 'ALREADY SAVED',
         'draft_discard': 'Clear the form',
     },
     'zh-TW': {
@@ -204,6 +212,10 @@ PAGE_COPY = {
         'reopen': '重新開啟表單', 'sign_in_again': '前往登入頁',
         'draft_kept': '你的文字仍保存在這個分頁，開啟表單後會自動填回。',
         'draft_restored': '已填回你尚未發布的文字。請檢查內容，並在下方重新確認。',
+        'draft_saved': '這份內容已經儲存，因此沒有再次填回。它現在或下次更新後就會出現在消息列表。',
+        'draft_unchecked': '目前無法核對保留的文字，請重新載入頁面再試一次。',
+        'draft_account_changed': '登入帳號已變更，因此已清空這份表單。',
+        'already_saved': '已經儲存',
         'draft_discard': '清空表單',
     },
     'ja': {
@@ -217,6 +229,10 @@ PAGE_COPY = {
         'reopen': 'フォームを開き直す', 'sign_in_again': 'ログインページへ',
         'draft_kept': '入力した文章はこのタブに残っています。フォームを開くと自動で入力されます。',
         'draft_restored': 'まだ公開していない文章を入力し直しました。内容を確認し、下でもう一度同意してください。',
+        'draft_saved': 'この内容はすでに保存されているため、再入力していません。すでにニュース一覧にあるか、次回の更新後に表示されます。',
+        'draft_unchecked': '保存した文章を確認できませんでした。ページを再読み込みしてお試しください。',
+        'draft_account_changed': 'ログイン中のアカウントが変わったため、フォームを空にしました。',
+        'already_saved': '保存済み',
         'draft_discard': 'フォームを空にする',
     },
     'ko': {
@@ -230,6 +246,10 @@ PAGE_COPY = {
         'reopen': '양식 다시 열기', 'sign_in_again': '로그인 페이지로',
         'draft_kept': '작성한 글은 이 탭에 남아 있습니다. 양식을 열면 자동으로 채워집니다.',
         'draft_restored': '아직 게시하지 않은 글을 다시 채웠습니다. 내용을 확인하고 아래에서 다시 동의해 주세요.',
+        'draft_saved': '이 내용은 이미 저장되어 다시 채우지 않았습니다. 이미 소식 목록에 있거나 다음 업데이트 후 표시됩니다.',
+        'draft_unchecked': '보관한 글을 지금 확인할 수 없습니다. 페이지를 새로고침해 다시 시도해 주세요.',
+        'draft_account_changed': '로그인한 계정이 바뀌어 양식을 비웠습니다.',
+        'already_saved': '이미 저장됨',
         'draft_discard': '양식 비우기',
     },
 }

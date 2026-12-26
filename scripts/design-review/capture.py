@@ -197,6 +197,65 @@ def resumed_draft(page):
     page.goto(origin + "/__preview/sign-in?account=resumed&next=/write%3Flang%3Den", wait_until="networkidle")
 
 
+def switch_language(page, code):
+    page.locator(".language-trigger").click()
+    page.locator(f'.language-menu [data-language="{code}"]').click()
+    page.wait_for_function("code => document.documentElement.lang === code && !document.documentElement.hasAttribute('aria-busy')", arg=code)
+    page.wait_for_timeout(600)
+    page.evaluate("document.activeElement.blur(); scrollTo({top: 0, behavior: 'instant'})")
+
+
+def origin_of(page):
+    return "{0.scheme}://{0.netloc}".format(urlsplit(page.url))
+
+
+def other_account(fill):
+    # A second fictional person signs in from another tab, then this tab changes language.
+    def run(page):
+        fill(page)
+        page.fill("#author", "First writer's pen name")
+        page.request.get(origin_of(page) + "/__preview/sign-in?account=second-person&next=/write")
+        switch_language(page, "ja")
+    return run
+
+
+def published_elsewhere(page):
+    fill_story(page)
+    page.locator('#story-form button[value="preview"]').click()
+    page.wait_for_load_state("networkidle")
+    data = page.locator("#story-form").evaluate("form => Object.fromEntries(new FormData(form))")
+    page.request.post(origin_of(page) + "/write", form=dict(data, action="publish"))
+    page.goto(origin_of(page) + "/write?lang=en", wait_until="networkidle")
+    page.wait_for_timeout(500)
+
+
+def cleared_draft(page):
+    resumed_draft(page)
+    page.wait_for_function("document.querySelector('#title').value")
+    page.fill("#author", "Earlier pen name")
+    page.check("input[name=owner_confirmed]")
+    page.locator("[data-draft-discard]").click()
+    page.evaluate("document.activeElement.blur(); scrollTo({top: 1e9, behavior: 'instant'})")
+
+
+def saved_then_language(page):
+    fill_story(page)
+    page.request.get(origin_of(page) + "/__preview/fail-next-build")
+    page.locator('#story-form button[value="publish"]').click()
+    page.wait_for_load_state("networkidle")
+    switch_language(page, "ko")
+
+
+def headline_template_error(page):
+    fill_news(page)
+    page.check("input[name=owner_confirmed]")
+    page.fill("#headline_template", "Update: $unknown")
+    page.locator('button[value="preview"]').click()
+    page.wait_for_load_state("networkidle")
+    page.wait_for_timeout(500)
+    scroll_to("#source_url")(page)
+
+
 # (id, server, path, setup, options)
 STATES = [
     ("home-en", "base", "/", None, {}),
@@ -267,9 +326,16 @@ STATES = [
      lambda p: (submit("publish", lambda q: fill_story(q, evidence="not a link"))(p), scroll_to("#evidence")(p)), {}),
     ("projects-error-ja", "base", "/__preview/sign-in?next=/projects%3Flang%3Dja",
      submit("save", lambda p: (fill_news(p, source="https://example.org/not-a-feed"), p.check("input[name=owner_confirmed]"))), {}),
+    ("write-account-changed", "base", "/__preview/sign-in?next=/write%3Flang%3Den", other_account(fill_story), {}),
+    ("submit-account-changed", "base", "/__preview/sign-in?next=/submit%3Flang%3Den", other_account(fill_project), {}),
+    ("write-draft-cleared", "base", "/__preview/sign-in?account=resumed&next=/write%3Flang%3Den", cleared_draft, {}),
+    ("not-found-reader-zh", "base", "/posts/424242/index.html?lang=ZH", None, {}),
+    ("projects-headline-template-error", "base", "/__preview/sign-in?next=/projects%3Flang%3Dzh-TW", headline_template_error, {}),
     # Mutating states last: each publishes into the local preview database.
     ("write-saved-build-failed", "base", "/__preview/sign-in?next=/write%3Flang%3Den",
      submit("publish", fill_story, arm="/__preview/fail-next-build"), {}),
+    ("write-published-elsewhere", "base", "/__preview/sign-in?next=/write%3Flang%3Den", published_elsewhere, {}),
+    ("write-saved-language", "base", "/__preview/sign-in?next=/write%3Flang%3Den", saved_then_language, {}),
     ("write-success", "base", "/__preview/sign-in?next=/write%3Flang%3Den", submit("publish", fill_story), {}),
     ("submit-success", "base", "/__preview/sign-in?next=/submit%3Flang%3Den", submit("", fill_project), {}),
     ("projects-saved", "base", "/__preview/sign-in?next=/projects%3Flang%3Den",

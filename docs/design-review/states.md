@@ -101,6 +101,13 @@ suppressed (its own "dismissed" flag) except in `home-entrance`.
 | `write-form-expired` | `/write` | Published from a form whose security token expired |
 | `write-session-expired` | `/write` | Published after the sign-in expired |
 | `write-draft-resumed` | `/write` | Signed in again after that; the form reopens |
+| `write-account-changed` | `/write` | Another account signed in from another tab, then the language changed |
+| `submit-account-changed` | `/submit` | The same on the project form |
+| `write-published-elsewhere` | `/write` | Previewed here, published from another tab, form opened again |
+| `write-draft-cleared` | `/write` | A refilled form after "Clear the form", scrolled to name and consent |
+| `write-saved-language` | `/write` | Saved but the feed could not refresh, then the language changed |
+| `not-found-reader-zh` | Story address with `?lang=ZH` | No such story, using a reader page's language code |
+| `projects-headline-template-error` | `/projects` | Unsupported variable in the headline template only |
 
 ## Who sees what
 
