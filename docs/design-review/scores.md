@@ -178,3 +178,10 @@ reference = C. The reviewer also gave each set an overall score.
   beside long forms, and the sign-in page wording when sign-in is switched off.
 - Design iteration stops here: Opus means over the last three earlier rounds were
   7.5, 7.6 and 7.6.
+
+## Recovery fixes after a second walkthrough (2026-12-26, not scored)
+
+A synthetic walkthrough of `019ccb5` found two blockers: text moving to another
+account on a language change, and a preview published from another tab still being
+offered as unpublished. Both are fixed, with four smaller local fixes. Before
+(`019ccb5`) and after: `ux-1223-21-recovery/`. No new design round or score.
