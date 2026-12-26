@@ -525,6 +525,63 @@ def test_busy_channel_preserves_cursor_without_starving_quiet_channel(tmp_path, 
         assert read_state(store, 'slack:health')['healthy']
 
 
+@pytest.mark.parametrize('change', ['posted', 'count'])
+def test_changed_head_during_backfill_is_checked_on_the_next_run(tmp_path, monkeypatch, change):
+    now = 1000000
+    monkeypatch.setattr(inc.time, 'time', lambda: now)
+    channel = _scheduled_channel('C', now)
+    monkeypatch.setattr(inc.api, 'fetch_channels', lambda _: [channel])
+
+    def run(*timestamps):
+        session, transport = _budgeted_pages(monkeypatch, [[{'ts': ts, 'text': 'Public update'}
+                                                            for ts in timestamps]], 1)
+        with Store(tmp_path / 'db') as store:
+            inc.collect(store, session=transport)
+        return session.get.call_args.kwargs['params']
+
+    run('999900')
+    now += 60
+    if change == 'posted':
+        channel.last_posted_at = _scheduled_channel('C', now).last_posted_at
+    else:
+        channel.total_messages += 1
+    assert run('990000')['before'] == '999900'
+    now += 60
+    assert run('800000')['before'] == '990000'
+    with Store(tmp_path / 'db') as store:
+        state = read_state(store, 'slack:C')
+        assert state['last_complete_ts'] == '999900' and not state['pending_before']
+        health = read_state(store, 'slack:health')
+        assert state['gap'] and not health['healthy']
+        assert health['catch_up']['pending_channels'] == 1
+        assert health['catch_up']['completed_channels'] == 0
+
+    now += 60
+    assert run()['after'] == '992700'  # no budget left to verify the empty page
+    with Store(tmp_path / 'db') as store:
+        assert read_state(store, 'slack:health')['catch_up']['pending_channels'] == 1
+
+    now += 60
+    session, transport = _budgeted_pages(monkeypatch, [], 1)
+    session.get.side_effect = RuntimeError('source unavailable')
+    with Store(tmp_path / 'db') as store:
+        inc.collect(store, session=transport)
+        assert session.get.call_count == 1
+        now += 60
+        monkeypatch.setattr(inc, 'refresh_root', lambda _, cid, ts, ids: store.get_event(f'slack:{cid}:{ts}'))
+        _, transport = _budgeted_pages(monkeypatch, [], 1)
+        inc.collect(store, session=transport)
+        assert transport.remaining == 1
+        assert read_state(store, 'slack:health')['catch_up']['pending_channels'] == 1
+
+    now += 3600
+    assert run('1000050', '999900', '800000')['after'] == '992700'
+    with Store(tmp_path / 'db') as store:
+        assert store.event_count() == 3
+        assert read_state(store, 'slack:C')['last_complete_ts'] == '1000050'
+        assert read_state(store, 'slack:health')['healthy']
+
+
 def test_fractional_bounds_do_not_skip_microsecond_neighbors(monkeypatch):
     get = pages(monkeypatch, [
         [{'ts': '1789571778.900005'}, {'ts': '1789571777.383129'}],
