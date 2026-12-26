@@ -9,7 +9,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from .policy import event_allowed
 from .slack_text import links_in, to_plain
-from .sources import plain_text, automated
+from .sources import plain_text, automated, rss_byline
 
 SCHEMA='''
 CREATE TABLE IF NOT EXISTS stories(id TEXT PRIMARY KEY, created_at REAL NOT NULL, canonical_event_id TEXT NOT NULL);
@@ -361,7 +361,11 @@ def info(store,post_id):
     ensure(store)
     row=store.conn.execute('SELECT * FROM story_posts WHERE post_id=?',(post_id,)).fetchone()
     if not row: return {'revision':1,'sources':[],'versions':[]}
-    sources=[{'url':e.url,'name':e.author_name or e.container_id} for e in _context(store,row['story_id']) if safe_source_url(e.url) and e.kind!='story_update']
+    sources = []
+    for e in _context(store, row['story_id']):
+        if safe_source_url(e.url) and e.kind != 'story_update':
+            name = rss_byline(e.author_name, store.get_container(e.container_id)) if e.source == 'rss' else e.author_name or e.container_id
+            sources.append({'url': e.url, 'name': name})
     versions=[{'id':r['post_id'],'revision':r['revision']} for r in store.conn.execute('SELECT * FROM story_posts WHERE story_id=? ORDER BY revision',(row['story_id'],))
               if store.conn.execute('SELECT 1 FROM retractions WHERE post_id=?',(r['post_id'],)).fetchone() is None]
     return {'revision':row['revision'],'sources':sources,'versions':versions}
