@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 from .dates import calendar_dates, has_unsupported_date
 from .editorial import URL, CANCEL, ensure_audit
-from .i18n import LANGUAGES
+from .i18n import COPY, LANGUAGES, detect_language
 from .slack_text import to_plain
 from .sources import plain_text
 
@@ -480,7 +480,8 @@ def fallback(bundle, errors=None) -> WriteResult:
         summary = selected[0]
         # Another clause may describe a different event. Label the excerpt
         # instead of presenting a second clause as its headline.
-        head = "來源摘錄"
+        # The translation pass detects the language of both fields together.
+        head = COPY[detect_language(summary) or "zh-TW"]["card_label"]
         if not new_copy_errors(head, summary) and not text_errors(
                 head, summary, bundle["metadata"]["author_aliases"], bundle["metadata"]["channel"]):
             result.headline, result.summary = head, summary
