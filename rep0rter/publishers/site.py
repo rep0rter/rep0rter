@@ -13,7 +13,7 @@ from urllib.parse import quote, urlsplit
 
 from datetime import datetime, timezone
 from dataclasses import replace
-from email.utils import format_datetime, parseaddr
+from email.utils import format_datetime
 from pathlib import Path
 
 from jinja2 import Environment, PackageLoader, select_autoescape
@@ -22,6 +22,7 @@ from PIL import Image
 from ..config import TAIPEI, Config
 from ..i18n import COPY, LANGUAGES, feed_aliases, feed_name, page_aliases, page_name, post_text
 from ..slack_text import to_plain
+from ..sources import rss_byline
 from ..store import Store
 from ..topics import classify_topics, localized_topics
 from .. import hashtags
@@ -121,12 +122,7 @@ def _filter_metadata(event, container):
     source_key = hashlib.sha256((event.source + ":" + event.container_id).encode()).hexdigest()[:20]
     label = event.author_name or channel
     if event.source == 'rss':
-        # Feed authors may be mailboxes with an optional display name.
-        label = event.author_name.strip()
-        if '@' in label:
-            label = parseaddr(label)[0].strip()
-        if '@' in label or label.casefold() in ('', 'home', 'noreply', 'no-reply'):
-            label = channel if container and channel and '@' not in channel and channel.casefold() != 'home' else 'RSS'
+        label = rss_byline(event.author_name, container)
     return {"filter_author": author_key,
             "filter_author_label": label,
             "filter_source": source_key}
