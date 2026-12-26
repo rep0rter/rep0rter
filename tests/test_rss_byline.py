@@ -1,0 +1,34 @@
+"""RSS names shown by the reader must not expose mailbox placeholders."""
+import pytest
+from bs4 import BeautifulSoup
+
+from rep0rter.publishers import site
+from rep0rter.store import Container, Event, Post
+from test_site import published_site  # noqa: F401
+
+
+@pytest.mark.parametrize('author,expected', [
+    ('noreply@example.test (Civic Lab)', 'Civic Lab'),
+    ('Ada Lin <ada@example.test>', 'Ada Lin'),
+    ('noreply@example.test', 'Community Journal'),
+    ('Home', 'Community Journal'),
+    ('noreply@example.test (Home)', 'Community Journal'),
+    ('Community writers', 'Community writers'),
+])
+def test_rss_author_display_preserves_filter_identity_and_source(published_site, author, expected):
+    store, cfg, *_ = published_site
+    feed = Container('rss:example', 'rss', 'Community Journal')
+    event = Event('rss:item', 'rss', 'article', feed.id, 1700000555, author_name=author,
+                  meta={'visibility': 'public'}, text='Civic news', url='https://example.test/item')
+    store.upsert_container(feed)
+    store.upsert_events([event])
+    store.add_post(Post(event.id, 1700000600, 8, 'New map', 'A local map was released'))
+    original_key = site._filter_metadata(event, feed)['filter_author']
+    site.build(store, cfg)
+    doc = BeautifulSoup((cfg.site_dir / 'index.html').read_text(), 'html.parser')
+    card = doc.select_one('article[data-author="' + original_key + '"]')
+    assert card['data-author-label'] == expected
+    assert card.select_one('.byline').get_text().endswith(expected)
+    assert '@example.test' not in str(card)
+    assert '@example.test' not in (cfg.site_dir / 'feed.xml').read_text()
+    assert store.get_event(event.id).author_name == author
