@@ -5,8 +5,8 @@ from unittest.mock import Mock
 import pytest
 
 from rep0rter.i18n import LANGUAGES
-from rep0rter.reporter import Candidate
-from rep0rter.store import Event, Store
+from rep0rter.reporter import Candidate, translate_post
+from rep0rter.store import Event, Post, Store
 from rep0rter.writer_contract import (TZ, absolute_text, author_mentioned, evidence_bundle,
     record_write, text_errors, validate_response, write)
 
@@ -20,6 +20,60 @@ def candidate(text='9/19 工作坊開放報名，歡迎一起參與', author='Al
 def response():
     return {'translations':{lang:{'headline':'Workshop on 2026-09-19','summary':'Workshop registration is open'} for lang in LANGUAGES},
             'evidence_ids':['e1'], 'event_date':'2026-09-19', 'participation_url':None, 'needs_review':False,'review_reason':''}
+
+
+@pytest.mark.parametrize('token', ['Abc-_Q-Rxy', 'Agenda', 'Attribution', 'Security', 'themselves'])
+def test_single_token_excerpt_is_held_instead_of_published_twice(token):
+    result = write(candidate(token + ' https://example.test/notes'), None, NOW)
+    assert result.needs_review and not result.headline
+    assert result.evidence_ids == ['e1']
+    assert result.review_reason == 'no_valid_complete_source_excerpt'
+
+
+def test_skip_bare_label_without_losing_a_readable_excerpt():
+    result = write(candidate('Agenda\nCivic map workshop opens registration'), None, NOW)
+    assert not result.needs_review
+    assert result.summary == 'Civic map workshop opens registration'
+    assert result.headline != 'Agenda'
+    assert not write(candidate('社群工作坊開放報名'), None, NOW).needs_review
+
+
+def test_fallback_does_not_pair_unrelated_clauses():
+    result = write(candidate('工作坊開放報名，社群資料庫停止服務'), None, NOW)
+    assert not result.needs_review
+    assert (result.headline, result.summary) == ('原文摘錄', '工作坊開放報名')
+
+
+@pytest.mark.parametrize('excerpt,language', [
+    ('Maps live', 'en'), ('地図ができました', 'ja'), ('지도 공개', 'ko'),
+])
+def test_excerpt_heading_preserves_translation_source_language(excerpt, language):
+    result = write(candidate(excerpt + '; Signups open'), None, NOW)
+    assert result.summary == excerpt
+    llm = Mock()
+    llm.chat_json.return_value = {}
+    translate_post(Post('e1', NOW, 8, result.headline, result.summary), llm)
+    assert f'For the requested {language} edition keep' in llm.chat_json.call_args.args[0]
+
+
+def test_bare_identifier_is_not_a_generated_summary():
+    data = response()
+    data['translations']['en'] = {'headline': 'Workshop', 'summary': 'Abc-_Q-Rxy'}
+    valid, errors = validate_response(data, evidence_bundle(candidate(), NOW))
+    assert 'en' not in valid
+    assert 'en:summary:identifier' in errors
+
+
+def test_repeated_identifier_requests_a_rewrite_but_a_real_summary_is_valid():
+    bad = response()
+    bad['translations']['en'] = {'headline': 'Abc-_Q-Rxy', 'summary': ' Abc-_Q-Rxy. '}
+    good = response()
+    good['translations']['en']['headline'] = 'Workshop'
+    llm = Mock()
+    llm.chat_json.side_effect = [bad, good]
+    result = write(candidate(), llm, NOW)
+    assert llm.chat_json.call_count == 2
+    assert result.translations['en'] == good['translations']['en']
 
 
 def test_one_call_four_languages_metadata_and_audit(tmp_path):
