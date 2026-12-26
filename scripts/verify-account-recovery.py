@@ -184,14 +184,21 @@ def main(base, widths):
             assert page.locator('[name=submission_token]').input_value() != token
 
             # Saved, feed not refreshed: warning and retry survive a language change.
-            sign_in(account='waiting'); fill()
-            page.request.get(base + '/__preview/fail-next-build'); publish()
-            for language in ('ko', 'ja'):
-                switch(language)
-                expect(page.locator('.form-notice--warning button')).to_be_visible()
-                expect(page.locator('#title')).to_have_value(TITLE)
-                assert 'saved=' not in page.url
-            page.locator('.form-notice--warning button').click(); page.wait_for_url('**/posts/**')
+            for path, form in (('/write', '#story-form'), ('/submit', '#project-form')):
+                sign_in(f'{path}%3Flang%3Den', account='waiting'); fill()
+                if path == '/submit':
+                    page.fill('#url', 'https://example.org/tools')
+                page.request.get(base + '/__preview/fail-next-build')
+                send(form); page.wait_for_load_state('networkidle')
+                saved_id = page.locator('[name=submission_token]').input_value()
+                for language in ('ko', 'ja'):
+                    switch(language)
+                    expect(page.locator('.form-notice--warning button')).to_be_visible()
+                    expect(page.locator('#title')).to_have_value(TITLE)
+                    assert page.locator('[name=submission_token]').input_value() == saved_id
+                    assert 'saved=' not in page.url
+                page.locator('.form-notice--warning button').click(); page.wait_for_url('**/posts/**')
+
             sign_in()
 
             # A lost response has an unknown fate, so the text is not offered again.
