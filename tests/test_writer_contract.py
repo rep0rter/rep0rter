@@ -5,8 +5,8 @@ from unittest.mock import Mock
 import pytest
 
 from rep0rter.i18n import LANGUAGES
-from rep0rter.reporter import Candidate
-from rep0rter.store import Event, Store
+from rep0rter.reporter import Candidate, translate_post
+from rep0rter.store import Event, Post, Store
 from rep0rter.writer_contract import (TZ, absolute_text, author_mentioned, evidence_bundle,
     record_write, text_errors, validate_response, write)
 
@@ -41,7 +41,19 @@ def test_skip_bare_label_without_losing_a_readable_excerpt():
 def test_fallback_does_not_pair_unrelated_clauses():
     result = write(candidate('工作坊開放報名，社群資料庫停止服務'), None, NOW)
     assert not result.needs_review
-    assert (result.headline, result.summary) == ('來源摘錄', '工作坊開放報名')
+    assert (result.headline, result.summary) == ('原文摘錄', '工作坊開放報名')
+
+
+@pytest.mark.parametrize('excerpt,language', [
+    ('Maps live', 'en'), ('地図ができました', 'ja'), ('지도 공개', 'ko'),
+])
+def test_excerpt_heading_preserves_translation_source_language(excerpt, language):
+    result = write(candidate(excerpt + '; Signups open'), None, NOW)
+    assert result.summary == excerpt
+    llm = Mock()
+    llm.chat_json.return_value = {}
+    translate_post(Post('e1', NOW, 8, result.headline, result.summary), llm)
+    assert f'For the requested {language} edition keep' in llm.chat_json.call_args.args[0]
 
 
 def test_bare_identifier_is_not_a_generated_summary():
