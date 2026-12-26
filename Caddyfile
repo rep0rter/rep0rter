@@ -5,6 +5,15 @@
 	}
 	handle {
 		root * /data/site
+		# Only generated reader indexes accept a public language code.
+		map {http.request.uri.query.lang} {edition} {
+			~(?i)^zh(-tw)?$ index.zh-TW.html
+			~(?i)^ja$ index.ja.html
+			~(?i)^ko$ index.ko.html
+			default index.html
+		}
+		@reader path_regexp reader ^(/(?:(?:posts/[0-9]+|sources/[a-f0-9]+|tags/[\p{L}\p{M}\p{N}_-]+)/)?)(?:index\.html)?$
+		rewrite @reader {re.reader.1}{edition}
 		file_server
 		header Cache-Control "no-cache"
 		header /assets/* Cache-Control "public, max-age=31536000, immutable"
