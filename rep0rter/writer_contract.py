@@ -261,9 +261,8 @@ def new_copy_errors(headline: str, summary: str) -> list[str]:
     title = headline.strip()
     if title.casefold() == summary.strip().rstrip("。.!！?？").strip().casefold():
         return ["summary:repeats_headline"]
-    if _bare_label(title) and "_" in title:
-        return ["headline:identifier"]
-    return []
+    return [field + ":identifier" for field, value in (("headline", title), ("summary", summary))
+            if "_" in value and _bare_label(value.strip().rstrip("。.!！?？"))]
 
 
 def text_errors(headline, summary, aliases=(), channel="", language=None) -> list[str]:
@@ -479,9 +478,11 @@ def fallback(bundle, errors=None) -> WriteResult:
     selected = dated or clauses
     if selected:
         summary = selected[0]
-        head = next((c for c in selected if not new_copy_errors(c, summary)
-                     and not text_errors(c, summary, bundle["metadata"]["author_aliases"], bundle["metadata"]["channel"])), "來源摘錄")
-        if not new_copy_errors(head, summary) and not text_errors(head, summary, bundle["metadata"]["author_aliases"], bundle["metadata"]["channel"]):
+        # Another clause may describe a different event. Label the excerpt
+        # instead of presenting a second clause as its headline.
+        head = "來源摘錄"
+        if not new_copy_errors(head, summary) and not text_errors(
+                head, summary, bundle["metadata"]["author_aliases"], bundle["metadata"]["channel"]):
             result.headline, result.summary = head, summary
             dates = re.findall(r"\d{4}-\d{2}-\d{2}", summary)
             result.event_date = dates[0] if dates else None
