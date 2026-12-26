@@ -253,7 +253,9 @@ def collect(store, days=2, max_channels=None, session=None, *, metrics=None, req
         changed = state.get('last_posted') != posted or state.get('total_messages') != channel.total_messages
         recent = posted is None or posted >= now - (days + 1) * 86400
         due = now - state.get('last_refresh', 0) >= REFRESH_INTERVAL
-        if (not state and recent) or (state and changed) or (_budget_debt(state) or (state.get('error') and now-state.get('last_attempt', 0)>=3600)) or (recent and due):
+        head_due = state.get('head_changed') and not state.get('pending_before')
+        if ((not state and recent) or (state and changed) or head_due or _budget_debt(state)
+                or (state.get('error') and now - state.get('last_attempt', 0) >= 3600) or (recent and due)):
             selected.append((channel, state, due))
         elif now - state.get('last_reconciliation', 0) >= 86400:
             quiet.append((channel, state, True))
@@ -291,6 +293,11 @@ def collect(store, days=2, max_channels=None, session=None, *, metrics=None, req
             lower = Decimal(state['pending_lower'])
         attempt_state = dict(state, last_attempt=start, last_posted=channel.last_posted_at.timestamp() if channel.last_posted_at else None,
                              total_messages=channel.total_messages, last_synced=channel.last_synced_at.timestamp() if channel.last_synced_at else None)
+        # A resumed before page cannot observe arrivals at the head. Remember
+        # directory changes across every page until we can start a fresh scan.
+        if state.get('pending_before') and any(attempt_state[k] != state.get(k)
+                                               for k in ('last_posted', 'total_messages')):
+            attempt_state['head_changed'] = True
         next_state = dict(attempt_state)
         try:
             # Share pages across the remaining channels. A busy channel can
@@ -298,6 +305,8 @@ def collect(store, days=2, max_channels=None, session=None, *, metrics=None, req
             page_allowance = min(30, max(1, session.remaining // (len(selected) - position)))
             raws, complete, error, resume_before = scan(session, channel.id, lower,
                 max_pages=page_allowance, start_before=state.get('pending_before'))
+            if not state.get('pending_before'):
+                next_state.pop('head_changed', None)
             events, authors = [], []
             for raw in raws:
                 event, author = api.to_event(raw, channel.id, public_ids)
@@ -314,6 +323,8 @@ def collect(store, days=2, max_channels=None, session=None, *, metrics=None, req
             high = max([Decimal(str(raw['ts'])) for raw in raws] + [Decimal(state.get('pending_high') or old_high or str(lower))])
             if complete:
                 next_state.update(last_complete_ts=str(high), last_success=time.time(), pending_before=None, pending_lower=None, pending_high=None)
+                if next_state.get('head_changed'):
+                    next_state.update(gap=True, error='channel changed during catch-up; head scan pending')
             else:
                 failures += 1
                 reasons[cid] = error
@@ -329,7 +340,7 @@ def collect(store, days=2, max_channels=None, session=None, *, metrics=None, req
             for event in events:
                 for uid, name in mention_names_from_html(event.text, event.html).items():
                     store.upsert_user_name('slack:' + uid, name)
-            catch_up['completed_channels'] += int(complete)
+            catch_up['completed_channels'] += int(not next_state['gap'])
             catch_up['cursor_progressed_channels'] += int(bool(resume_before) and (
                 not state.get('pending_before') or Decimal(resume_before) < Decimal(state['pending_before'])))
             total += len(events)
@@ -466,7 +477,7 @@ def collect(store, days=2, max_channels=None, session=None, *, metrics=None, req
         cid = 'slack:' + channel.id
         state = read_state(store, cid)
         if _allowed(store, container_id=cid):
-            catch_up['pending_channels'] += int(bool(state.get('pending_before')))
+            catch_up['pending_channels'] += int(bool(state.get('pending_before') or state.get('head_changed')))
             if state.get('gap') and state.get('error'):
                 reasons.setdefault(cid, state['error'])
     # Missing roots, deferred reply refreshes and failed lookups remain gaps
