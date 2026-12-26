@@ -13,7 +13,7 @@ from urllib.parse import quote, urlsplit
 
 from datetime import datetime, timezone
 from dataclasses import replace
-from email.utils import format_datetime
+from email.utils import format_datetime, parseaddr
 from pathlib import Path
 
 from jinja2 import Environment, PackageLoader, select_autoescape
@@ -119,8 +119,16 @@ def _filter_metadata(event, container):
                 [event.source, "display", event.author_name, event.container_id])
     author_key = hashlib.sha256(json.dumps(identity, ensure_ascii=False).encode()).hexdigest()[:20]
     source_key = hashlib.sha256((event.source + ":" + event.container_id).encode()).hexdigest()[:20]
+    label = event.author_name or channel
+    if event.source == 'rss':
+        # Feed authors may be mailboxes with an optional display name.
+        label = event.author_name.strip()
+        if '@' in label:
+            label = parseaddr(label)[0].strip()
+        if '@' in label or label.casefold() in ('', 'home', 'noreply', 'no-reply'):
+            label = channel if container and channel and '@' not in channel and channel.casefold() != 'home' else 'RSS'
     return {"filter_author": author_key,
-            "filter_author_label": event.author_name or channel,
+            "filter_author_label": label,
             "filter_source": source_key}
 
 
@@ -174,6 +182,9 @@ def _build(store: Store, cfg: Config, limit: int = 300) -> Path:
             story = info(store, post.id)
             story['versions'] = [version for version in story['versions'] if version['id'] in visible_post_ids]
             story['sources'] = [source for source in story['sources'] if source['url'] not in example_urls]
+            filters = _filter_metadata(event, container)
+            if event.source == 'rss':
+                event = replace(event, author_name=filters['filter_author_label'])
             image = cards.render(event, container, names)
             image_dark = cards.render(event, container, names, theme="dark")
             headline, summary, _ = _display_text(post, 'en')
@@ -183,7 +194,6 @@ def _build(store: Store, cfg: Config, limit: int = 300) -> Path:
                                   'en': {'headline': headline, 'summary': summary}})
             report_image = cards.render_report(event, container, report_post, 'en')
             report_image_dark = cards.render_report(event, container, report_post, 'en', theme="dark")
-            filters = _filter_metadata(event, container)
             original = to_plain(event.text, names) if event.source == "slack" else plain_text(event)
             source_path = f"sources/{filters['filter_source']}/"
             source_label = ('#' if event.source == 'slack' else '') + (container.name if container else event.container_id)
