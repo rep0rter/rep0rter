@@ -120,6 +120,33 @@ def test_readable_collector_health_preserves_readiness(tmp_path, monkeypatch, he
     assert report['collector'] == health and set(report['issues']) == issues
 
 
+def test_invalid_collector_health_does_not_clear_active_failures(tmp_path):
+    from rep0rter import operations
+    from rep0rter.store import Store
+
+    db = tmp_path / 'health.sqlite'
+    with Store(db) as store:
+        with store.conn:
+            store.conn.executemany('INSERT INTO runs(started_at,finished_at,error) VALUES(?,?,?)',
+                                   [(i, i + 1, 'failed') for i in range(3)])
+
+        def check(healthy, stamp, state, now):
+            store.set_kv('collector_health', json.dumps({'healthy': healthy, 'last_healthy_at': stamp}))
+            report = operations.check_health(db, now=now, min_free_bytes=0)
+            return operations.alert_transitions(report, state, now=now)
+
+        _, initial = check(False, None, {}, 20000)
+        assert set(initial['active']) == {'collection_stale', 'collection_degraded', 'consecutive_failures'}
+        notices, invalid = check(False, False, initial, 20001)
+        assert [(n['kind'], n['key']) for n in notices] == [('alert', 'database_unreadable')]
+        for key, value in initial['active'].items():
+            assert invalid['active'][key] == value
+        notices, valid = check(True, 20002, invalid, 20002)
+        assert set(valid['active']) == {'consecutive_failures'}
+        assert {n['key'] for n in notices if n['kind'] == 'recovery'} == {
+            'database_unreadable', 'collection_stale', 'collection_degraded'}
+
+
 def test_snapshot_encryption_rejects_tampering_and_other_receivers():
     crypto = pytest.importorskip('cryptography')
     from cryptography.exceptions import InvalidTag

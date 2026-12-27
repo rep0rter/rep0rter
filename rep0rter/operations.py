@@ -263,13 +263,17 @@ def check_health(db_path, *, backup_dir=None, now=None, stale_seconds=9000,
         with readonly(db_path) as conn:
             conn.execute('SELECT count(*) FROM events').fetchone()
             runs = [dict(r) for r in conn.execute('SELECT * FROM runs ORDER BY id DESC LIMIT 3')]
-            health = read_collector_health(conn)
-            details['collector'] = health
-            healthy_at = health.get('last_healthy_at')
-            if not healthy_at or now - float(healthy_at) > stale_seconds:
-                _issue(issues, 'collection_stale', 'No verified healthy collection within 2.5 hours')
-            if health and not health.get('healthy', False):
-                _issue(issues, 'collection_degraded', 'Latest collection did not validate all source checks')
+            try:
+                health = read_collector_health(conn)
+            except ValueError:
+                _issue(issues, 'database_unreadable', 'Database or health metadata could not be read')
+            else:
+                details['collector'] = health
+                healthy_at = health.get('last_healthy_at')
+                if not healthy_at or now - float(healthy_at) > stale_seconds:
+                    _issue(issues, 'collection_stale', 'No verified healthy collection within 2.5 hours')
+                if health and not health.get('healthy', False):
+                    _issue(issues, 'collection_degraded', 'Latest collection did not validate all source checks')
             if len(runs) == 3 and all(r['error'] and not r['error'].startswith('degraded collection:') for r in runs):
                 _issue(issues, 'consecutive_failures', 'Three consecutive runs failed')
             # A newer completed serial reporting cycle proves an earlier
@@ -339,6 +343,11 @@ def alert_transitions(report, state, *, now=None, repeat_seconds=21600):
             last = now
         active[key] = {'since': old.get('since', now), 'notified_at': last}
     for key in previous.keys() - report['issues'].keys():
+        # An unreadable summary provides no evidence that collection recovered.
+        if ('database_unreadable' in report['issues'] and 'collector' not in report
+                and key in ('collection_stale', 'collection_degraded')):
+            active[key] = previous[key]
+            continue
         notifications.append({'kind': 'recovery', 'key': key, 'detail': 'Condition recovered'})
     return notifications, {'active': active, 'checked_at': now}
 
