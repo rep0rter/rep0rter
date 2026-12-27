@@ -229,6 +229,24 @@ def _latest_visible_post_at(conn):
     return None
 
 
+def read_collector_health(conn):
+    """Validate the summary before either health check uses or reports it."""
+    row = conn.execute("SELECT value FROM kv WHERE key='collector_health'").fetchone()
+    if row is None:
+        return {}
+    try:
+        health = json.loads(row[0])
+        if not isinstance(health, dict) or not isinstance(health.get('healthy', False), bool):
+            raise ValueError('Invalid collector health summary')
+        # A degraded first run can have no previous healthy timestamp.
+        stamp = health.get('last_healthy_at')
+        if stamp is not None and (isinstance(stamp, bool) or not math.isfinite(float(stamp))):
+            raise ValueError('Invalid collector health timestamp')
+    except (TypeError, OverflowError, RecursionError) as exc:
+        raise ValueError('Invalid collector health summary') from exc
+    return health
+
+
 def check_health(db_path, *, backup_dir=None, now=None, stale_seconds=9000,
                  min_free_bytes=512 * 1024**2, site_url=None, get=requests.get, require_offsite=None):
     """No migrations, writes, alerts, collection or LLM calls."""
@@ -245,8 +263,7 @@ def check_health(db_path, *, backup_dir=None, now=None, stale_seconds=9000,
         with readonly(db_path) as conn:
             conn.execute('SELECT count(*) FROM events').fetchone()
             runs = [dict(r) for r in conn.execute('SELECT * FROM runs ORDER BY id DESC LIMIT 3')]
-            raw = conn.execute("SELECT value FROM kv WHERE key='collector_health'").fetchone()
-            health = json.loads(raw[0]) if raw else {}
+            health = read_collector_health(conn)
             details['collector'] = health
             healthy_at = health.get('last_healthy_at')
             if not healthy_at or now - float(healthy_at) > stale_seconds:

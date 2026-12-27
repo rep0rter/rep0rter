@@ -4,7 +4,6 @@ from __future__ import annotations
 from datetime import timedelta
 import hashlib
 import hmac
-import json
 import os
 from pathlib import Path
 import sqlite3
@@ -558,12 +557,11 @@ def create_app(cfg: Config | None = None) -> Flask:
             collection = {}
             if ready:
                 try:
-                    from .operations import readonly
+                    from .operations import read_collector_health, readonly
                     with readonly(cfg.db_path) as connection:
                         row = connection.execute('SELECT started_at,finished_at,error FROM runs ORDER BY id DESC LIMIT 1').fetchone()
                         latest = dict(row) if row else None
-                        value = connection.execute("SELECT value FROM kv WHERE key='collector_health'").fetchone()
-                        collection = json.loads(value[0]) if value else {}
+                        collection = read_collector_health(connection)
                 except (OSError, sqlite3.Error, ValueError):
                     ready = False
             error = latest.get('error') if latest else None
@@ -574,7 +572,7 @@ def create_app(cfg: Config | None = None) -> Flask:
                     'last_started': latest['started_at'] if latest else None,
                     'last_finished': latest['finished_at'] if latest else None,
                     'last_error': ('Collection incomplete' if error.startswith('degraded collection:') else 'Reporting failed') if error else '',
-                    'collection_healthy': bool(collection.get('healthy')),
+                    'collection_healthy': collection.get('healthy', False),
                     'google_login_enabled': cfg.google_login_enabled}, 200 if ready else 503
         return {'status': 'ok', 'google_login_enabled': cfg.google_login_enabled}
 
