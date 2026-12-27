@@ -82,6 +82,22 @@ def html(path):
     return BeautifulSoup(path.read_text(encoding="utf-8"), "html.parser")
 
 
+def test_reader_query_serves_the_requested_html_before_scripts_run(published_site):
+    from rep0rter.web import create_app
+    _, cfg, _, entries, _ = published_site
+    client = create_app(cfg).test_client()
+    for code, language in [('ZH', 'zh-TW'), ('zh-TW', 'zh-TW'), ('JA', 'ja'), ('ko', 'ko'), ('EN', 'en')]:
+        for prefix in ('', f'posts/{entries[-1][0].id}/'):
+            expected = (cfg.site_dir / prefix / EDITIONS[language][0]).read_bytes()
+            for name in (['index.html'] if prefix else ['', 'index.html']):
+                response = client.get(f'/{prefix}{name}?q=hello&lang={code}')
+                assert response.status_code == 200 and response.data == expected
+                assert BeautifulSoup(response.data, 'html.parser').html['lang'] == language
+    for path in ('/index.html?lang=unknown', '/index.ja.html?lang=ZH', '/feed.xml?lang=KO'):
+        assert client.get(path).data == (cfg.site_dir / path[1:].split('?')[0]).read_bytes()
+    assert client.get('/posts/123456/index.html?lang=ZH').status_code == 404
+
+
 def local_path(cfg, url):
     """Resolve like a static web server: URL escapes are decoded before lookup."""
     base = urlsplit(cfg.site_url.rstrip("/") + "/")
