@@ -7,6 +7,7 @@ import time
 from dataclasses import asdict
 from datetime import datetime, timezone
 
+from ..coverage import cfj_slack_enabled, configured_feeds
 from . import cfj_slack, github, mastodon, notion, rss, slack_archive, slack_incremental
 from .state import BudgetExceeded, BudgetSession, Metrics, read_state
 
@@ -56,10 +57,8 @@ def collect_all(store, days=2, max_channels=None, config=None, *, session=None):
     jobs = []
     repos = _allowlist(os.getenv('REP0RTER_GITHUB_REPOS', ''))
     accounts = _allowlist(os.getenv('REP0RTER_MASTODON_ACCOUNTS', ''))
-    feeds = list(dict.fromkeys(_allowlist(os.getenv('REP0RTER_FEEDS', '')) +
-                               _allowlist(os.getenv('REP0RTER_RSS_FEEDS', ''))))
+    feeds = configured_feeds()
     notion_feeds = [url for url in feeds if notion.is_notion_url(url)]
-    cfj_feeds = [url for url in feeds if cfj_slack.is_archive_url(url)]
     rss_feeds = [url for url in feeds if not notion.is_notion_url(url) and not cfj_slack.is_archive_url(url)]
     if repos:
         jobs.append(('github', lambda: github.collect(store, repos, transport, metrics, days)))
@@ -69,7 +68,8 @@ def collect_all(store, days=2, max_channels=None, config=None, *, session=None):
         jobs.append(('rss', lambda: rss.collect(store, rss_feeds, transport, metrics, days)))
     if notion_feeds:
         jobs.append(('notion', lambda: notion.collect(store, notion_feeds, transport, metrics, days)))
-    if cfj_feeds:
+    # Keep this URL out of generic RSS even when chat collection is off.
+    if cfj_slack_enabled():
         jobs.append(('cfj_slack', lambda: cfj_slack.collect(
             store, transport, metrics, int(os.getenv('REP0RTER_CFJ_COLLECT_DAYS', str(days))))))
     # Complete bounded independent snapshots first. Slack's incremental backlog

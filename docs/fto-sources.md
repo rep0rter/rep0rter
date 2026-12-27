@@ -1,4 +1,6 @@
-# Facing the Ocean：日本／韓國來源小型允許清單
+# 歷史紀錄 · Facing the Ocean 日本與韓國來源調查
+
+> 以下為 2026 年 9 月的調查與當時設定。公開網站和專案可依清單採集，聊天存檔另有規則。現行範圍與退出方式見[台灣公民科技報導範圍](taiwan-coverage.md)。
 
 透過 GitHub 官方 API 逐一核對後啟用的公開 repository。允許清單永遠是明列的；
 來源合格不等於可以發布，編輯政策與證據契約照常適用。
@@ -23,7 +25,7 @@ REP0RTER_COLLECT_DAILY_BUDGET=1800
   [PR #19](https://github.com/Code-for-Korea/where-is-my-bus/pull/19)（2026-09-18）改善註冊 PIN 與失敗重試。
   適合討論鄉村／離島交通資訊。
 
-## 其他已啟用來源（RSS／Notion）
+## 當時另行啟用的來源（RSS／Notion）
 
 以下來源由 `REP0RTER_FEEDS` 設定，與 GitHub 允許清單共用同一套採集、選稿與退出流程。
 

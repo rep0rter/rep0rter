@@ -4,11 +4,11 @@ Open `/ppt`. Use **← / →** to move, **Home / End** to jump, or the numbered 
 
 ## 1. Community updates, connected — 0:00–0:20
 
-“This is rep0rter, with a zero. Civic tech communities share ideas, events, and projects every day. But following them can mean moving between platforms and languages. rep0rter brings those updates into one readable place, so catching up can become the first step toward joining in.”
+“This is rep0rter, with a zero. Taiwan’s civic tech communities share ideas, events, and projects every day. But following them can mean moving between platforms and languages. rep0rter brings those updates into one readable place, so catching up can become the first step toward joining in.”
 
 ## 2. The communities — 0:20–0:45
 
-“Think about communities such as g0v in Taiwan, Code for Japan, and Code for Korea. People work in different local contexts, but many of their questions are shared. How can technology help people participate? How can knowledge travel? The database already includes updates from all three, together in one timeline. Four reading languages make it easier to learn what another community is doing.”
+“Suppose you want to help with an open data project in Taiwan. You might spot a call for volunteers on g0v Slack, read about a workshop at the Open Culture Foundation, or hear from a project team directly. We bring these updates together in four languages and link back to the people doing the work.”
 
 ## 3. The experience — 0:45–1:30
 
@@ -27,7 +27,7 @@ Press → once more to continue to slide 4. The embedded view uses actual publis
 
 ## 5. Under the hood — 2:05–2:35
 
-“The pipeline starts with supported public-source integrations, including Slack, GitHub, Mastodon, RSS, and public Notion pages. Python and SQLite organize the collected information, and a language model helps summarize and translate it. The project supports publishing through the website, RSS, and Telegram. Cloudflare Workers serves the website, while GitHub Actions runs the hourly reporting job. The reader uses Jinja templates, TypeScript, and CSS.”
+“We read public updates from the g0v Slack archive and the Open Culture Foundation’s news and blog feeds. We also follow international projects through their public websites and repositories. We skip the Facing the Ocean bridge channel. We accept contributions from project teams. The software checks sources and exclusions before a language model helps summarize and translate stories. Readers can follow the website, RSS or Telegram.”
 
 ## 6. The people — 2:35–3:00
 
@@ -39,4 +39,4 @@ Name the credited people as shown on the slide. Do not add unverified affiliatio
 
 Team roles are transcribed from the project HackMD notes dated **2026-09-19**: Sky Hong — CI/Infra; PGpenguin72 — UI Design; Natsumi — Tracking Code for Japan Slack integration; Erika — Improved translation; aoi — Added Code for Japan Notion content; boyce — Connecting posts to Threads; Han — Bug fixes and Korean translation; Seo hyun — Advising. The on-screen Project notes link points to the supplied source. Tracking an integration or connecting a service describes ongoing work, not a shipped capability.
 
-The project uses Python, Jinja templates, vanilla TypeScript and CSS, and SQLite. The deployment uses native Cloudflare Workers with an hourly GitHub Actions reporting job. Public community sources include Code for Japan Notion and Code for Korea RSS/Medium per the September 19 project notes. Code for Japan Slack and the Threads connection were described as ongoing work.
+Python and SQLite power the hourly reporting service on sky-server. The site uses Jinja, TypeScript and CSS. The credits describe earlier work. See [current coverage](taiwan-coverage.md) for the scope of new reporting.

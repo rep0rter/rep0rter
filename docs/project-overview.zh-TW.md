@@ -1,6 +1,6 @@
 # rep0rter 專案總覽：架構、內容、樣式與維運
 
-rep0rter 是報導 g0v、Code for Korea、Code for Japan 等公民科技社群的自動新聞系統：採集公開協作紀錄，挑選值得報導的進展，產生四語短報導，再發布到網站、RSS 與 Telegram。
+rep0rter 是以台灣公民科技為主的自動新聞系統。採集公開協作紀錄，挑選值得報導的進展，產生四語短報導，再發布到網站、RSS 與 Telegram。
 
 本文件依 2026-09-19 本機 `PG` 分支、commit `d7d0008` 的程式與設定整理；套件自報版本為 `0.2.0`。正式站另以公開 HTTP GET 核對。下文分別標明本機實作、設定預設值與正式站觀察，正式環境的私有設定、資料庫及 Telegram 送達結果未在這次檢查。
 
@@ -24,7 +24,7 @@ rep0rter 是報導 g0v、Code for Korea、Code for Japan 等公民科技社群�
 
 ```mermaid
 flowchart TD
-    A[公開來源：Slack／GitHub／Mastodon] --> B[Collectors 採集與正規化]
+    A[g0v、OCF 與國際公開來源] --> B[Collectors 採集與正規化]
     B --> C[(SQLite 事件與執行狀態)]
     C --> D[資格檢查、評分、主題去重與修訂]
     D --> E[證據整理、LLM 寫稿與四語驗證]
@@ -94,7 +94,7 @@ SQLite 使用 WAL；部分子系統按需初始化自己的資料表。退出政
 
 ## 3. 內容、頁面與讀者流程
 
-Slack 使用 g0v 公開存檔；GitHub 及 Mastodon 必須明列允許來源，範例設定預設留空。GitHub adapter 支援 release、協作 issue 與符合資格的人工 PR；Mastodon adapter 處理允許帳號的公開貼文。FtO 文件提供日韓來源候選，但本機文件不能證明正式環境設定了哪些來源。
+預設採集 g0v 公開 Slack 存檔（跳過 FtO 橋接頻道）和明列的 OCF 官網、部落格 RSS。海外網站、公開 GitHub 與 Notion 等仍依明列清單採集。新稿優先處理台灣社群的合格消息，CfJ Slack 預設關閉。來源選擇、投稿與歷史資料的界線見[台灣公民科技報導範圍](taiwan-coverage.md)。
 
 內容偏向活動、招募、協作、開源成果與公民科技進展。bot、CI、依賴更新及例行維護會被篩除；來源通過資格檢查後仍須經選稿與寫稿驗證。
 

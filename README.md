@@ -2,10 +2,12 @@
 
 # rep0rter
 
-**An AI reporter covering civic-tech communities, including g0v, Code for Korea, and Code for Japan.** Every hour it reads public
-collaboration spaces (Slack, GitHub, Mastodon, RSS/Atom/JSON Feed, public Notion), picks what matters, writes a short
-story in four languages, and publishes it to a website, RSS, Telegram and optional Threads.
+**An AI reporter focused on civic technology in Taiwan.** Follow projects, events and calls for volunteers
+from g0v, the Open Culture Foundation (OCF) and community contributors. We also cover public news from
+international projects. Every hour rep0rter checks for updates and publishes selected stories in
+Traditional Chinese, English, Japanese and Korean.
 
+- [繁體中文介紹](docs/README.zh-TW.md) · [報導範圍與退出方式](docs/taiwan-coverage.md)
 - Site: https://rep0rter.observe.tw (English by default; 繁體中文 · 日本語 · 한국어 on request)
 - Telegram: https://t.me/g0v_rep0rter
 - Threads: https://www.threads.com/@rep0rter.tw
@@ -15,20 +17,16 @@ story in four languages, and publishes it to a website, RSS, Telegram and option
 
 ```mermaid
 flowchart LR
-    subgraph Sources
-        S[Slack public archive]
-        G[GitHub repos]
-        M[Mastodon accounts]
-        R[RSS / Atom / JSON feeds]
-        N[Public Notion pages]
-    end
-    S & G & M & R & N --> C[Collectors]
+    S[g0v public Slack archive] & R[OCF news and blog RSS] --> C[Collectors]
+    I[International public feeds, GitHub and Notion] --> C
     C --> DB[(SQLite event store)]
-    DB --> E[Editorial rules<br/>score · dedupe · exclusions]
-    E --> W[LLM writer<br/>zh-TW · ko · ja · en]
+    DB --> E[Editorial rules and exclusions]
+    E --> W[LLM writer]
     W --> P[Publishers]
-    P --> Web[Static site + RSS]
-    P --> TG[Telegram channel]
+    A[Project contributors] --> P
+    P --> Web[Website and RSS]
+    P --> TG[Telegram]
+    P --> T[Optional Threads]
 ```
 
 Every story links back to its source and ships with a source card (author, origin,
@@ -58,13 +56,24 @@ python -m pytest -q tests
 Other commands: `collect`, `report`, `build-site`, `translate`, `outbox`, `status`,
 `loop --interval 3600`, `export`.
 
-`REP0RTER_FEEDS` accepts RSS 2.0, RSS 1.0, Atom 1.0, JSON Feed 1/1.1, public Notion
-URLs, the Code for Japan public Slack archive, and the supported Code for Japan / Open Data Forum index URLs. Add `https://slack-archive-2fl.pages.dev/` to `REP0RTER_FEEDS` to collect CfJ's public static Slack pages without Slack OAuth. Notion uses anonymous web JSON requests without an API token;
-these unofficial endpoints may change. Verified sources across Japan, Korea, Taiwan and global civic-tech organizations
-are recorded in the [source catalog](docs/source-research/README.md). Active monitoring
-sources are included in `.env.example`; historical archives remain available separately.
-Archive publication dates describe archive entries, not necessarily project launches.
-See [collector limits](docs/collectors.md).
+## Coverage and consent
+
+Taiwan is the editorial priority. Eligible g0v and OCF updates get the first available slots,
+followed by public international news. The same evidence and privacy checks apply to both.
+The [sample settings](.env.example) include announcements, public projects and civic tech feeds
+from Taiwan, Korea, Japan and elsewhere. GitHub repositories and Mastodon accounts require explicit lists.
+
+There is no direct Discord collector. The g0v collector skips the known FtO bridge channel
+(`#facing-the-ocean`), including thread refreshes. Public pages elsewhere may contain reposts.
+rep0rter does not control Matterbridge or third-party archives. To request an exclusion or removal,
+contact the maintainers in [#rep0rter](https://g0v-tw.slack.com/archives/C069ARZJNE9) on g0v Slack. You do not need to leave Discord or post personal details publicly.
+
+The public Code for Japan Slack archive is off by default, including on upgrades with
+its URL already configured. Enabling it requires the URL and `REP0RTER_CFJ_SLACK_ENABLED=1`.
+Confirm community expectations and the opt-out process first. See [collector limits](docs/collectors.md)
+and the [source catalog](docs/source-research/README.md).
+
+## Hosting
 
 The optional local Compose stack runs a `worker` (hourly cycle),
 `maintenance` (backups, health checks), `accounts` (Google login and owner project
@@ -87,10 +96,9 @@ host; do not restart its publisher against the newer production state.
 - [Google login and automatic project news](docs/project-news.md)
 - [Collectors](docs/collectors.md) · [Editorial policy](docs/editorial-policy.md) ·
   [Stories & dedupe](docs/stories.md) · [Operations](docs/operations.md) ·
-  [Telegram delivery](docs/telegram-delivery.md) · [FtO sources](docs/fto-sources.md)
+  [Telegram delivery](docs/telegram-delivery.md) · [Taiwan coverage](docs/taiwan-coverage.md)
 
 ## Contributing
 
-Wanted: collaborators from Japan and Korea to curate sources and proofread the
-ja/ko editions, frontend and design help, and feedback on the editorial rules.
-Say hi in g0v Slack `#rep0rter`. To opt out of being reported, ask there too.
+Share a public project update from Taiwan, suggest a source with a clear consent and removal process,
+proofread an edition, or help improve the reader and editorial rules. Join us in g0v Slack `#rep0rter`.

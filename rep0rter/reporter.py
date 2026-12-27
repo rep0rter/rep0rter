@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from .config import Config
+from .coverage import in_scope, taiwan_source
 from .dates import calendar_dates, has_unsupported_date
 from .llm import LLM
 from .i18n import LANGUAGES, LANGUAGE_PROMPT_NAMES, detect_language
@@ -50,7 +51,7 @@ def score_event(e: Event, container: Container | None, cfg: Config, now: float, 
 
 def _allowed(store, event):
     from .policy import event_allowed
-    return event_allowed(store, event)
+    return in_scope(event) and event_allowed(store, event)
 
 
 def select_candidates(store: Store, cfg: Config, now: float | None = None, *, limit_all: bool = False) -> list[Candidate]:
@@ -79,6 +80,7 @@ def select_candidates(store: Store, cfg: Config, now: float | None = None, *, li
         from .sources import eligible
         allowed = allowed and eligible(e)
         passes = allowed and score >= cfg.score_threshold and (mode == "shadow" or decision.eligible)
+        decision.details['taiwan_source'] = taiwan_source(e)
         observations.append((e, container, replies_seen, decision, passes))
         if not passes:
             continue
@@ -89,7 +91,8 @@ def select_candidates(store: Store, cfg: Config, now: float | None = None, *, li
         cand.thread_events = [r for r in (store._row_to_event(row) for row in replies) if _allowed(store, r)]
         cand.thread_excerpts = [f"{r.author_name}: {excerpt(to_plain(r.text, user_names), 120)}" for r in cand.thread_events[:12]]
         picked.append(cand)
-    picked.sort(key=lambda c: (c.score, c.event.ts), reverse=True)
+    # Apply regional priority only after the shared editorial threshold.
+    picked.sort(key=lambda c: (taiwan_source(c.event), c.score, c.event.ts), reverse=True)
     if not limit_all:
         picked = picked[:cfg.max_items_per_run]
     selected = {c.event.id for c in picked}
@@ -270,7 +273,8 @@ def _prioritize_writer_candidates(store: Store, candidates: list[Candidate], now
             previous = json.loads(row["evidence_snapshot"])
             if context(previous) == context(evidence_bundle(candidate, now)):
                 return (1, row["written_at"])
-        return (0, 0)
+        # Expansion may add revisions or replace a share with its original.
+        return (0, 0 if taiwan_source(candidate.event) else 1)
 
     return sorted(candidates, key=priority)
 
@@ -284,6 +288,9 @@ def draft_posts(store: Store, cfg: Config, use_llm: bool = True) -> list[tuple[C
     drafts: list[tuple[Candidate, Post]] = []
     from .stories import expand_candidates
     expanded=expand_candidates(store,cfg,select_candidates(store, cfg, now, limit_all=True),now)
+    # Revisions can come from old posts without passing through today's scoring.
+    expanded = [c for c in expanded
+                if all(in_scope(e) for e in [c.event, *c.evidence_events, *c.thread_events])]
     candidates=_prioritize_writer_candidates(store,expanded,now)[:cfg.max_items_per_run]
     _record_final_selection(store,cfg,expanded,candidates,now)
     for c in candidates:

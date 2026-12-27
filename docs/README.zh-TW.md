@@ -3,26 +3,27 @@
 先了解專案全貌：閱讀[專案總覽：架構、內容、樣式與維運](project-overview.zh-TW.md)。
 目前網頁的設計規格與修改位置：閱讀[清楚易讀的 Liquid Glass 介面](web-design.zh-TW.md)。
 
-報導 g0v、Code for Korea、Code for Japan 等公民科技社群的 AI 記者。匯集公開社群紀錄、網站動態與專案進展，
+rep0rter 是關注台灣公民科技的 AI 記者。整理 g0v 公開討論、開放文化基金會的消息、社群投稿與國際專案的公開進展，
 每小時挑出值得大家知道的動態，推播到 Telegram，並發布在 [rep0rter.observe.tw](https://rep0rter.observe.tw)。
 
 每篇報導同時產生台灣繁體中文、韓文、日文、英文版本，網站預設英文，其他語言可自行切換並保留閱讀位置。
 英文網站與 Telegram 使用英文報導圖卡，保留公開頭貼／來源 logo，並標示摘要由 rep0rter 整理。網站透過外部來源連結閱讀原文；Telegram 一篇一圖，
 附四語完整報導連結。沒有可用翻譯時會明確標示，沒有頭貼時顯示名字縮寫。
 
-目標是降低資訊落差和協作門檻，讓多中心的社群彼此看見、彼此幫忙。
+想找活動、加入專案，或了解社群如何用科技解決公共問題，可以先讀摘要，再從原文聯絡參與者。
+
+不直接採集 Discord，跳過 g0v 的 FtO 橋接頻道，預設不採集 CfJ Slack。詳見[報導範圍、退出與升級影響](taiwan-coverage.md)。
 
 ## 架構
 
 ```
 collectors/  ->  store (SQLite)  ->  reporter  ->  publishers/
-Slack, feeds    events, posts       select +      telegram
-GitHub, Notion  containers, runs    write (LLM)   site (HTML + RSS)
-Mastodon
+g0v Slack       events, posts       select +      telegram
+OCF RSS         containers, runs    write (LLM)   site (HTML + RSS)
 ```
 
 - **collectors** 把每個來源抓成統一的「事件」寫進 SQLite。Slack 資料來自
-  Ronny Wang 維護的 [g0v Slack 公開存檔](https://g0v-slack-archive.g0v.ronny.tw/)，GitHub、Mastodon、feed 與公開 Notion 僅採集明列來源。
+  Ronny Wang 維護的 [g0v Slack 公開存檔](https://g0v-slack-archive.g0v.ronny.tw/)。OCF 官網與部落格分別以 RSS 訂閱。其他國際公開網站、GitHub、Mastodon 與 Notion 依清單採集。
 - **store** 是所有東西的共同資料庫：事件、頻道、已發布的報導、執行紀錄。
 - **reporter** 先排除 bot／退出內容，對事件與主題更新評分；新 Slack 規則預設影子觀察，
   保存新舊分數與證據快照。寫稿依四語契約，失敗時用可驗證摘錄或留待確認。
@@ -96,6 +97,8 @@ Docker 已包含 Chromium 與 Noto CJK 字型。本機若使用其他字型，�
 | `TELEGRAM_TEST_CHAT_ID` + `REP0RTER_TELEGRAM_TEST=1` | 開發時推到測試頻道 |
 | `REP0RTER_TELEGRAM_LANGUAGE` | 圖片說明語言，`zh-TW`／`ko`／`ja`／`en`；預設英文，缺英文時保留待送並等待補譯，不自動改發中文 |
 | `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL` | OpenAI 相容端點；模型預設為 `gpt-6-luna`。未設定端點或金鑰時使用純文字摘錄 |
+| `REP0RTER_CFJ_SLACK_ENABLED` | 預設關閉。明列封存網址且設為 `1` 才採集 CfJ Slack |
+| `REP0RTER_FEEDS` / `REP0RTER_RSS_FEEDS` | 合併去重，支援台灣及國際公開來源 |
 | `REP0RTER_SCORE_THRESHOLD` | 門檻，預設 6。調低會報更多 |
 | `REP0RTER_MAX_ITEMS_PER_RUN` | 每小時最多幾則，預設 5 |
 | `REP0RTER_KEYWORDS` | 逗號分隔，覆蓋內建的活動/徵人/發布關鍵字 |
@@ -110,18 +113,9 @@ Docker 已包含 Chromium 與 Noto CJK 字型。本機若使用其他字型，�
 
 ## 部署
 
-正式網站使用原生 Cloudflare Workers，資料保存在 Durable Object SQLite，採集、寫稿、
-圖卡與發布由 GitHub Actions 每小時執行。不要啟用 Containers 或 Worker 原生發布排程。
-完整流程見 [Cloudflare 部署文件](cloudflare.md)。將修正合併至 `main`，等該 commit 的
-**Offline tests** 通過，再從乾淨 checkout 執行：
+正式網站與每小時報導由 sky-server 的使用者 systemd 服務執行，SQLite 與備份位於主機。依 [sky-server 部署文件](sky-server.md)透過 PR 合併至 `main`，等該 commit 的 **Offline tests** 通過，再從主機上的乾淨 checkout 執行 `prepare` 及 `activate`。驗證公開頁面、`/healthz` 版本與實際報導週期，並核對[採集範圍](taiwan-coverage.md)。
 
-```sh
-python3 cloudflare/deploy.py --production
-```
-
-部署後須確認公開頁面、`/healthz` 的版本與正式報導 Actions 成功完成。
-本機 `.env` 與 `./data/` 不是正式 Worker 的設定與資料。
-
+舊 GitHub Actions 報導排程、Cloudflare Worker 寫入與 cron 均維持停用，不啟用 Containers。
 舊 Singa 的服務與部署 timer 必須維持停止；只有明確要求復原到 Singa 時，才依
 [復原部署文件](deployment.md) 使用控制器。不要直接用 Compose 指令操作正式服務。
 
@@ -141,7 +135,7 @@ python3 cloudflare/deploy.py --production
 ## 來源、退出與維運
 
 GitHub bot、Slack GitHub integration、CI、依賴升級與例行維護通知不進新聞。
-日韓來源的具體核實與設定見 [FtO 來源](fto-sources.md)；其他帳號需明確 allowlist。
+目前的自動採集範圍與歷史報導處理方式見[台灣公民科技報導範圍](taiwan-coverage.md)。
 [來源採集](collectors.md)、[影子評分與證據契約](editorial-policy.md)、
 [主題去重／修訂](stories.md)、[備份與健康](operations.md) 分別記錄操作方式。
 

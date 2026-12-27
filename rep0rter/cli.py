@@ -14,6 +14,7 @@ from . import __version__
 from .collectors import slack_archive
 from .collectors.registry import collect_all
 from .config import Config, load_config
+from .coverage import in_scope
 from .delivery import DeliveryOutbox, deliver_pending, prepare_posts
 from .i18n import LANGUAGES
 from .llm import LLM
@@ -102,7 +103,7 @@ def cmd_translate(cfg: Config, args) -> int:
         llm = LLM(cfg)
         languages = args.language or list(LANGUAGES)
         for post, event, _ in store.recent_posts(limit=-1):
-            if not missing_languages(post, languages):
+            if not in_scope(event) or not missing_languages(post, languages):
                 continue
             if attempted >= args.limit:
                 break
@@ -127,8 +128,8 @@ def _backfill_translations(store: Store, cfg: Config, limit: int = 3) -> dict:
     now = time.time()
     pending = []
     review_required = 0
-    for post, _, _ in store.recent_posts(limit=-1):
-        if missing_languages(post):
+    for post, event, _ in store.recent_posts(limit=-1):
+        if in_scope(event) and missing_languages(post):
             state = json.loads(store.get_kv(f'translation_retry:{post.id}', '{}'))
             fingerprint = hashlib.sha256(json.dumps([post.headline, post.summary]).encode()).hexdigest()
             if state.get('source_hash') != fingerprint:
@@ -150,7 +151,7 @@ def _backfill_translations(store: Store, cfg: Config, limit: int = 3) -> dict:
         with store.conn:
             store.conn.execute('BEGIN IMMEDIATE')
             event = store.get_event(post.event_id)
-            if not event or not event_allowed(store, event):
+            if not event or not in_scope(event) or not event_allowed(store, event):
                 continue
             state = json.loads(store.get_kv(key, '{}'))
             if state.get('source_hash') != fingerprint:
@@ -360,7 +361,7 @@ def cmd_serve(cfg: Config, args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="rep0rter", description="AI reporter covering civic-tech communities, including g0v, Code for Korea, and Code for Japan")
+    parser = argparse.ArgumentParser(prog="rep0rter", description="AI reporter covering civic technology in Taiwan")
     parser.add_argument("--version", action="version", version=f"rep0rter {__version__}")
     parser.add_argument("-v", "--verbose", action="store_true")
     sub = parser.add_subparsers(dest="command", required=True)
