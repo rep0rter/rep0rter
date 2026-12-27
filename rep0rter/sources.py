@@ -1,6 +1,7 @@
 """Small explicit source policies and safe, format-aware text normalization."""
 from __future__ import annotations
 import re
+from email.utils import parseaddr
 from bs4 import BeautifulSoup
 from .slack_text import to_plain
 
@@ -25,6 +26,20 @@ def normalize_text(text, content_format):
     text = re.sub(r'!?\[([^\]]*)\]\((https?://[^\s)]+)\)', r'\1 (\2)', text or '')
     text = BeautifulSoup(text, 'html.parser').get_text()
     return re.sub(r'(?m)^\s{0,3}#{1,6}\s+', '', text).replace('**', '').replace('```', '').strip()
+
+
+def rss_byline(author, container):
+    """RSS mailboxes can carry a display name. Atom names can contain a spaced @."""
+    for value in (author, container.name if container else ''):
+        label = (value or '').strip()
+        if '@' in label and ('@' in label.replace(' @ ', '') or
+                             re.search(r'@\s*\S+\.|\bno-?reply\s*@', label, re.I)):
+            label = parseaddr(label)[0].strip()
+            if '@' in label:
+                continue
+        if label.casefold() not in ('', 'home', 'noreply', 'no-reply'):
+            return label
+    return 'RSS'
 
 
 def plain_text(event):
