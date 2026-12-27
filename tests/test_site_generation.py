@@ -67,9 +67,13 @@ def legacy_switch(tmp_path, monkeypatch):
     def render(store, staged, limit):
         (staged.site_dir / "index.html").write_text("new")
 
-    def run(during_switch=lambda: None):
+    def run(during_switch=lambda: None, *, switched=False, keep_pointer=False):
+        replace = Path.replace
+
         def fail(path, target):
             assert target == cfg.site_dir and not target.exists()
+            if switched:
+                replace(path, target)
             during_switch()
             raise failure
 
@@ -77,7 +81,12 @@ def legacy_switch(tmp_path, monkeypatch):
         with pytest.raises((OSError, KeyboardInterrupt, RuntimeError)) as caught:
             site.build(store, cfg)
         assert caught.value is failure
-        assert not any(path.is_symlink() for path in tmp_path.glob(".site-*"))
+        pointers = [path for path in tmp_path.glob(".site-*") if path.is_symlink()]
+        if keep_pointer:
+            pointer, = pointers
+            assert (pointer / "index.html").read_text() == "new"
+        else:
+            assert not pointers
         return caught.value
 
     monkeypatch.setattr(site, "_build", render)
@@ -94,6 +103,63 @@ def test_staging_cleanup_failure_still_restores_legacy(legacy_switch, monkeypatc
     remove.assert_called_once()
     assert (cfg.site_dir / "index.html").read_text() == "old"
     assert failure.__cause__ is fault
+
+
+@pytest.mark.parametrize("entry", ["missing", "empty", "published"])
+@pytest.mark.parametrize("interrupt", [False, True])
+def test_failed_site_probe_preserves_both_generations(legacy_switch, monkeypatch, entry, interrupt):
+    cfg, run = legacy_switch
+    fault = KeyboardInterrupt() if interrupt else OSError(errno.EIO, "probe failed")
+    lstat = Path.lstat
+
+    def fail_once(path):
+        if path == cfg.site_dir:
+            monkeypatch.setattr(Path, "lstat", lstat)
+            raise fault
+        return lstat(path)
+
+    def arm_probe():
+        if entry == "empty":
+            cfg.ensure_dirs()
+        monkeypatch.setattr(Path, "lstat", fail_once)
+
+    published = entry == "published"
+    failure = run(arm_probe, switched=published, keep_pointer=not published)
+    if published:
+        assert cfg.site_dir.is_symlink()
+        assert (cfg.site_dir / "index.html").read_text() == "new"
+        previous, = (cfg.data_dir / ".site-releases").glob("legacy-*")
+    else:
+        previous = cfg.site_dir
+        assert not previous.is_symlink()
+    assert (previous / "index.html").read_text() == "old"
+    assert failure.__cause__ is fault
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_recovery_preserves_existing_error_chain(tmp_path, monkeypatch, caplog, explicit):
+    cfg = Config(data_dir=tmp_path)
+    root = ValueError("original error")
+    failure = RuntimeError("build failed")
+
+    def fail_build(store, staged, limit):
+        if explicit:
+            raise failure from root
+        try:
+            raise root
+        except ValueError:
+            raise failure
+
+    monkeypatch.setattr(site, "_build", fail_build)
+    monkeypatch.setattr(site.shutil, "rmtree", Mock(side_effect=PermissionError("cleanup failed")))
+    with Store(cfg.db_path) as store, pytest.raises(RuntimeError) as caught:
+        site.build(store, cfg)
+    assert caught.value is failure
+    assert failure.__cause__ is (root if explicit else None)
+    assert failure.__context__ is (None if explicit else root)
+    assert "PermissionError" in caplog.text
+    if hasattr(failure, "add_note"):
+        assert failure.__notes__ == ["Site generation recovery failed (PermissionError)"]
 
 
 def test_native_abort_failure_still_recovers_files(legacy_switch):

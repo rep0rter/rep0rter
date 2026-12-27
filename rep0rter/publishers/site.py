@@ -356,36 +356,56 @@ class _StagingConfig:
         self.site_dir.mkdir(parents=True,exist_ok=True)
 
 
+def _lstat_if_present(path):
+    # Path.exists() and is_symlink() suppress all OSErrors on Python 3.14.
+    # An unreadable entry may still be serving a generation.
+    try:
+        return path.lstat()
+    except FileNotFoundError:
+        return None
+
+
+def _symlink_target(path):
+    entry = _lstat_if_present(path)
+    if entry is not None and stat.S_ISLNK(entry.st_mode):
+        return path.readlink()
+    return None
+
+
 def _restore_legacy(site_dir, legacy):
-    if legacy is None or site_dir.is_symlink():
+    if legacy is None:
         return
     path, original = legacy
-    try:
-        moved = path.lstat()
-    except FileNotFoundError:
-        return  # The first rename may have failed before moving anything.
-    if stat.S_ISDIR(moved.st_mode) and os.path.samestat(original, moved):
+    moved = _lstat_if_present(path)
+    if moved is not None and stat.S_ISDIR(moved.st_mode) and os.path.samestat(original, moved):
         # Another CLI may have called ensure_dirs(). POSIX rename replaces an
         # empty directory atomically and refuses a nonempty one or a symlink.
-        path.rename(site_dir)
+        try:
+            path.rename(site_dir)
+        except NotADirectoryError:
+            # A link or file occupies the entry, even if the probe failed.
+            pass
 
 
 def _recover_generation(site_dir, staged, pointer, legacy):
-    # An interrupt can arrive after replace succeeded. If the reader is already
-    # serving this generation, leave it and the previous version intact.
-    target = staged.relative_to(site_dir.parent)
-    if pointer is not None and site_dir.is_symlink() and site_dir.readlink() == target:
-        return
-
-    # Reclaim the failed build's space before moving a legacy directory back.
     try:
-        shutil.rmtree(staged, ignore_errors=True)
-    finally:
+        # An interrupt can arrive after replace succeeded. If the probe fails,
+        # skip both deletions but still try to restore the old directory.
+        target = staged.relative_to(site_dir.parent)
+        current = _symlink_target(site_dir) if pointer is not None else None
+        if current is not None:
+            legacy = None  # Never restore over a known link.
+            if current == target:
+                return
+
+        # Reclaim the failed build's space before moving a legacy directory back.
         try:
-            if pointer is not None and pointer.is_symlink() and pointer.readlink() == target:
-                pointer.unlink()
+            shutil.rmtree(staged, ignore_errors=True)
         finally:
-            _restore_legacy(site_dir, legacy)
+            if pointer is not None and _symlink_target(pointer) == target:
+                pointer.unlink()
+    finally:
+        _restore_legacy(site_dir, legacy)
 
 
 def build(store: Store, cfg: Config, limit: int = 300) -> Path:
@@ -410,9 +430,10 @@ def build(store: Store, cfg: Config, limit: int = 300) -> Path:
             _build(store,_StagingConfig(cfg,staged),limit)
             pointer=cfg.data_dir/('.site-'+uuid.uuid4().hex)
             pointer.symlink_to(staged.relative_to(cfg.data_dir),target_is_directory=True)
-            if cfg.site_dir.exists() and not cfg.site_dir.is_symlink():
+            current = _lstat_if_present(cfg.site_dir)
+            if current is not None and not stat.S_ISLNK(current.st_mode):
                 destination = releases / ('legacy-' + uuid.uuid4().hex)
-                legacy = destination, cfg.site_dir.lstat()
+                legacy = destination, current
                 cfg.site_dir.rename(destination)
             pointer.replace(cfg.site_dir)
         except BaseException as failure:
@@ -423,8 +444,12 @@ def build(store: Store, cfg: Config, limit: int = 300) -> Path:
                 finally:
                     _recover_generation(cfg.site_dir, staged, pointer, legacy)
             except (Exception, KeyboardInterrupt) as cleanup_error:
-                log.error("Site generation recovery failed (%s)", type(cleanup_error).__name__)
-                raise failure from cleanup_error
+                message = f"Site generation recovery failed ({type(cleanup_error).__name__})"
+                log.error(message)
+                if failure.__cause__ is None and failure.__context__ is None:
+                    raise failure from cleanup_error
+                if hasattr(failure, "add_note"):
+                    failure.add_note(message)
             raise
         # Withdrawals purge every older generation so old private assets cannot linger.
         old=sorted((p for p in releases.iterdir() if p!=staged),key=lambda p:p.stat().st_mtime,reverse=True)
