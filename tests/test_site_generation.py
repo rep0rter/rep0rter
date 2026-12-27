@@ -2,6 +2,7 @@
 import errno
 import sqlite3
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -54,6 +55,115 @@ def test_interrupted_site_switch_keeps_a_complete_generation(tmp_path, monkeypat
     else:
         assert cfg.site_dir.resolve() == old
         assert list(releases.iterdir()) == ([] if legacy else [old])
+
+
+@pytest.fixture
+def legacy_switch(tmp_path, monkeypatch):
+    cfg = Config(data_dir=tmp_path)
+    cfg.ensure_dirs()
+    (cfg.site_dir / "index.html").write_text("old")
+    failure = OSError(errno.ENOSPC, "switch failed")
+
+    def render(store, staged, limit):
+        (staged.site_dir / "index.html").write_text("new")
+
+    def run(during_switch=lambda: None):
+        def fail(path, target):
+            assert target == cfg.site_dir and not target.exists()
+            during_switch()
+            raise failure
+
+        monkeypatch.setattr(Path, "replace", fail)
+        with pytest.raises((OSError, KeyboardInterrupt, RuntimeError)) as caught:
+            site.build(store, cfg)
+        assert caught.value is failure
+        assert not any(path.is_symlink() for path in tmp_path.glob(".site-*"))
+        return caught.value
+
+    monkeypatch.setattr(site, "_build", render)
+    with Store(cfg.db_path) as store:
+        yield cfg, run
+
+
+@pytest.mark.parametrize("fault", [OSError(errno.EIO, "cleanup failed"), KeyboardInterrupt()])
+def test_staging_cleanup_failure_still_restores_legacy(legacy_switch, monkeypatch, fault):
+    cfg, run = legacy_switch
+    remove = Mock(side_effect=fault)
+    monkeypatch.setattr(site.shutil, "rmtree", remove)
+    failure = run()
+    remove.assert_called_once()
+    assert (cfg.site_dir / "index.html").read_text() == "old"
+    assert failure.__cause__ is fault
+
+
+def test_native_abort_failure_still_recovers_files(legacy_switch):
+    cfg, run = legacy_switch
+    runtime = Mock()
+    fault = RuntimeError("native discard failed")
+    runtime.abort_site_generation.side_effect = fault
+    token = site.services.set(runtime)
+    try:
+        failure = run()
+    finally:
+        site.services.reset(token)
+    runtime.abort_site_generation.assert_called_once_with()
+    assert (cfg.site_dir / "index.html").read_text() == "old"
+    assert not list((cfg.data_dir / ".site-releases").iterdir())
+    assert failure.__cause__ is fault
+
+
+def test_restore_over_empty_site_recreated_by_cli(legacy_switch):
+    cfg, run = legacy_switch
+    original = cfg.site_dir.stat()
+    run(cfg.ensure_dirs)
+    assert cfg.site_dir.stat().st_ino == original.st_ino
+    assert (cfg.site_dir / "index.html").read_text() == "old"
+    assert not list((cfg.data_dir / ".site-releases").iterdir())
+
+
+@pytest.mark.parametrize("entry", ["nonempty", "symlink", "dangling"])
+def test_restore_preserves_occupied_site(legacy_switch, entry):
+    cfg, run = legacy_switch
+    other = cfg.data_dir / "other"
+
+    def occupy():
+        if entry == "nonempty":
+            cfg.ensure_dirs()
+            (cfg.site_dir / "index.html").write_text("other")
+        else:
+            if entry == "symlink":
+                other.mkdir()
+            cfg.site_dir.symlink_to(other, target_is_directory=True)
+
+    run(occupy)
+    if entry == "nonempty":
+        assert (cfg.site_dir / "index.html").read_text() == "other"
+    else:
+        assert cfg.site_dir.readlink() == other
+    legacy, = (cfg.data_dir / ".site-releases").glob("legacy-*")
+    assert (legacy / "index.html").read_text() == "old"
+
+
+@pytest.mark.parametrize("entry", ["missing", "symlink", "file", "directory"])
+def test_restore_requires_the_moved_legacy_directory(legacy_switch, entry, caplog):
+    cfg, run = legacy_switch
+    saved = cfg.data_dir / "saved"
+
+    def displace():
+        legacy, = (cfg.data_dir / ".site-releases").glob("legacy-*")
+        legacy.rename(saved)
+        if entry == "symlink":
+            legacy.symlink_to(saved, target_is_directory=True)
+        elif entry == "file":
+            legacy.write_text("other")
+        elif entry == "directory":
+            legacy.mkdir()
+
+    run(displace)
+    assert not cfg.site_dir.exists() and not cfg.site_dir.is_symlink()
+    assert (saved / "index.html").read_text() == "old"
+    if entry == "missing":
+        assert "FileNotFoundError" not in caplog.text
 
 
 def test_failed_receipt_preserves_site_write_error(tmp_path, monkeypatch, caplog):

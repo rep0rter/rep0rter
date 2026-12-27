@@ -5,6 +5,7 @@ import hashlib
 import logging
 import tempfile
 import shutil
+import stat
 import os
 import uuid
 import json
@@ -355,6 +356,20 @@ class _StagingConfig:
         self.site_dir.mkdir(parents=True,exist_ok=True)
 
 
+def _restore_legacy(site_dir, legacy):
+    if legacy is None or site_dir.is_symlink():
+        return
+    path, original = legacy
+    try:
+        moved = path.lstat()
+    except FileNotFoundError:
+        return  # The first rename may have failed before moving anything.
+    if stat.S_ISDIR(moved.st_mode) and os.path.samestat(original, moved):
+        # Another CLI may have called ensure_dirs(). POSIX rename replaces an
+        # empty directory atomically and refuses a nonempty one or a symlink.
+        path.rename(site_dir)
+
+
 def _recover_generation(site_dir, staged, pointer, legacy):
     # An interrupt can arrive after replace succeeded. If the reader is already
     # serving this generation, leave it and the previous version intact.
@@ -363,13 +378,14 @@ def _recover_generation(site_dir, staged, pointer, legacy):
         return
 
     # Reclaim the failed build's space before moving a legacy directory back.
-    shutil.rmtree(staged, ignore_errors=True)
     try:
-        if pointer is not None and pointer.is_symlink() and pointer.readlink() == target:
-            pointer.unlink()
+        shutil.rmtree(staged, ignore_errors=True)
     finally:
-        if legacy is not None and not site_dir.exists():
-            legacy.rename(site_dir)
+        try:
+            if pointer is not None and pointer.is_symlink() and pointer.readlink() == target:
+                pointer.unlink()
+        finally:
+            _restore_legacy(site_dir, legacy)
 
 
 def build(store: Store, cfg: Config, limit: int = 300) -> Path:
@@ -395,16 +411,20 @@ def build(store: Store, cfg: Config, limit: int = 300) -> Path:
             pointer=cfg.data_dir/('.site-'+uuid.uuid4().hex)
             pointer.symlink_to(staged.relative_to(cfg.data_dir),target_is_directory=True)
             if cfg.site_dir.exists() and not cfg.site_dir.is_symlink():
-                legacy = releases / ('legacy-' + uuid.uuid4().hex)
-                cfg.site_dir.rename(legacy)
+                destination = releases / ('legacy-' + uuid.uuid4().hex)
+                legacy = destination, cfg.site_dir.lstat()
+                cfg.site_dir.rename(destination)
             pointer.replace(cfg.site_dir)
-        except BaseException:
-            if native:
-                runtime.abort_site_generation()
+        except BaseException as failure:
             try:
-                _recover_generation(cfg.site_dir, staged, pointer, legacy)
-            except OSError as cleanup_error:
+                try:
+                    if native:
+                        runtime.abort_site_generation()
+                finally:
+                    _recover_generation(cfg.site_dir, staged, pointer, legacy)
+            except (Exception, KeyboardInterrupt) as cleanup_error:
                 log.error("Site generation recovery failed (%s)", type(cleanup_error).__name__)
+                raise failure from cleanup_error
             raise
         # Withdrawals purge every older generation so old private assets cannot linger.
         old=sorted((p for p in releases.iterdir() if p!=staged),key=lambda p:p.stat().st_mtime,reverse=True)
