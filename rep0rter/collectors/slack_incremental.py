@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import time
+from collections import Counter
 from dataclasses import asdict
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
@@ -151,6 +152,7 @@ def _allowed(store, event=None, container_id=None):
 def scan(session, channel_id, lower, *, max_pages=30, start_before=None):
     """Return snapshots + completeness. Empty filtered pages never prove completion."""
     collected, before = {}, start_before
+    observed = Counter()
     # A resumed cursor was committed atomically with the preceding snapshots.
     # Keep that coverage boundary separate from this scan's moving cursor:
     # newer rows need not be downloaded again to prove the remaining window.
@@ -169,6 +171,7 @@ def scan(session, channel_id, lower, *, max_pages=30, start_before=None):
             return list(collected.values()), False, 'request budget exhausted', before
         if not isinstance(payload, dict) or not isinstance(payload.get('messages'), list):
             raise RuntimeError('unavailable channel or invalid archive response')
+        api.validate_page_channels(payload, channel_id)
         if not payload['messages'] and before is None and not collected:
             # An unbounded head page can establish an older raw bound for a quiet
             # channel. The homepage last-posted alone cannot prove this.
@@ -178,6 +181,7 @@ def scan(session, channel_id, lower, *, max_pages=30, start_before=None):
                 return [], False, 'request budget exhausted while verifying empty after page', None
             if not isinstance(payload, dict) or not isinstance(payload.get('messages'), list):
                 raise RuntimeError('unavailable channel or invalid empty-page verification response')
+            api.validate_page_channels(payload, channel_id)
         if not payload['messages']:
             if before is None and not collected:
                 try:
@@ -187,19 +191,24 @@ def scan(session, channel_id, lower, *, max_pages=30, start_before=None):
                     return [], False, 'request budget exhausted while verifying quiet channel HTML', None
             return list(collected.values()), False, 'ambiguous empty page: upstream exposes no raw cursor', before
         page = {}
+        page_counts = Counter()
         for raw in payload['messages']:
             if not isinstance(raw, dict) or 'ts' not in raw:
                 raise RuntimeError('malformed archive message')
             ts = api._timestamp(raw['ts'])
+            page_counts[ts] += 1
             page[ts] = api._merge_duplicate(page[ts], raw) if ts in page else raw
         oldest = min(page)
         for ts, raw in page.items():
             if ts >= lower:
+                # Overlapping pages can show the same raw rows repeatedly.
+                # Only copies seen together can corroborate duplicates in HTML.
+                observed[ts] = max(observed[ts], page_counts[ts])
                 collected[ts] = api._merge_duplicate(collected[ts], raw) if ts in collected else raw
         if before is not None and oldest >= Decimal(before):
             if Decimal(before) != Decimal(before).to_integral_value() and len(payload['messages']) < 100:
                 try:
-                    if api.channel_window_is_complete(session, channel_id, lower, collected,
+                    if api.channel_window_is_complete(session, channel_id, lower, observed,
                                                       covered_after=covered_after):
                         return list(collected.values()), True, '', None
                 except BudgetExceeded:
@@ -217,6 +226,7 @@ def refresh_root(session, channel_id, root_ts, public_ids):
                        before=str(Decimal(root_ts).to_integral_value(rounding=ROUND_FLOOR) + 1), count=100).json()
     if not isinstance(payload, dict) or not isinstance(payload.get('messages'), list):
         raise RuntimeError('invalid root refresh response')
+    api.validate_page_channels(payload, channel_id)
     matches = [r for r in payload['messages'] if isinstance(r, dict) and str(r.get('ts')) == root_ts]
     if not matches:
         raw = api.root_from_html(session, channel_id, root_ts)
