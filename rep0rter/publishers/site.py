@@ -355,6 +355,23 @@ class _StagingConfig:
         self.site_dir.mkdir(parents=True,exist_ok=True)
 
 
+def _recover_generation(site_dir, staged, pointer, legacy):
+    # An interrupt can arrive after replace succeeded. If the reader is already
+    # serving this generation, leave it and the previous version intact.
+    target = staged.relative_to(site_dir.parent)
+    if pointer is not None and site_dir.is_symlink() and site_dir.readlink() == target:
+        return
+
+    # Reclaim the failed build's space before moving a legacy directory back.
+    shutil.rmtree(staged, ignore_errors=True)
+    try:
+        if pointer is not None and pointer.is_symlink() and pointer.readlink() == target:
+            pointer.unlink()
+    finally:
+        if legacy is not None and not site_dir.exists():
+            legacy.rename(site_dir)
+
+
 def build(store: Store, cfg: Config, limit: int = 300) -> Path:
     """Publish a complete generation via relative symlink; mount data parent in Docker."""
     if services.get() is not None:
@@ -365,10 +382,11 @@ def build(store: Store, cfg: Config, limit: int = 300) -> Path:
     with (cfg.data_dir/'site-build.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
         staged=releases/uuid.uuid4().hex
+        runtime = services.get()
+        native = runtime is not None and hasattr(runtime, 'begin_site_generation')
+        pointer = legacy = None
         staged.mkdir()
         try:
-            runtime = services.get()
-            native = runtime is not None and hasattr(runtime, 'begin_site_generation')
             if native:
                 runtime.begin_site_generation(staged)
             if not native and (cfg.site_dir/'cards').exists():
@@ -377,12 +395,16 @@ def build(store: Store, cfg: Config, limit: int = 300) -> Path:
             pointer=cfg.data_dir/('.site-'+uuid.uuid4().hex)
             pointer.symlink_to(staged.relative_to(cfg.data_dir),target_is_directory=True)
             if cfg.site_dir.exists() and not cfg.site_dir.is_symlink():
-                cfg.site_dir.rename(releases/('legacy-'+uuid.uuid4().hex))
+                legacy = releases / ('legacy-' + uuid.uuid4().hex)
+                cfg.site_dir.rename(legacy)
             pointer.replace(cfg.site_dir)
         except BaseException:
             if native:
                 runtime.abort_site_generation()
-            shutil.rmtree(staged,ignore_errors=True)
+            try:
+                _recover_generation(cfg.site_dir, staged, pointer, legacy)
+            except OSError as cleanup_error:
+                log.error("Site generation recovery failed (%s)", type(cleanup_error).__name__)
             raise
         # Withdrawals purge every older generation so old private assets cannot linger.
         old=sorted((p for p in releases.iterdir() if p!=staged),key=lambda p:p.stat().st_mtime,reverse=True)
