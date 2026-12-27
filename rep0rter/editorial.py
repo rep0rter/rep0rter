@@ -184,12 +184,17 @@ def evaluation_report(store, now: float) -> dict:
     # Never attach its label to a newer text, counters, or scoring version.
     labeled = [r for r in rows if r["reviewer_label"]]
     reviewed = list({r["event_id"]: r for r in labeled}.values())
-    buckets = {"small_under_100": 0, "medium_under_1000": 0, "large_1000_plus": 0}
+
+    def channel_size(row):
+        members = (json.loads(row["snapshot"]).get("container") or {}).get("num_members")
+        if members is None:
+            return "unknown"
+        return "small_under_100" if members < 100 else "medium_under_1000" if members < 1000 else "large_1000_plus"
+
+    buckets = {"small_under_100": 0, "medium_under_1000": 0, "large_1000_plus": 0, "unknown": 0}
     for r in latest.values():
-        snapshot = json.loads(r["snapshot"])
-        members = (snapshot.get("container") or {}).get("num_members", 0)
-        bucket = "small_under_100" if members < 100 else "medium_under_1000" if members < 1000 else "large_1000_plus"
-        buckets[bucket] += int(json.loads(r["decision"])["eligible"])
+        buckets[channel_size(r)] += int(json.loads(r["decision"])["eligible"])
+
     def proposed_selected(row):
         decision = json.loads(row["decision"])
         snapshot = json.loads(row["snapshot"])
@@ -201,12 +206,7 @@ def evaluation_report(store, now: float) -> dict:
         "proposed_selected_reviewed", "proposed_excluded_reviewed",
         "live_selected_reviewed", "live_excluded_reviewed",
         "false_positive_labels", "false_negative_labels"), 0)
-        for name in (*buckets, "unknown")}
-    def channel_size(row):
-        members = (json.loads(row["snapshot"]).get("container") or {}).get("num_members")
-        if members is None:
-            return "unknown"
-        return "small_under_100" if members < 100 else "medium_under_1000" if members < 1000 else "large_1000_plus"
+        for name in buckets}
     for r in {r["event_id"]: r for r in shadow_rows}.values():
         shadow_coverage[channel_size(r)]["observed_events"] += 1
     for r in {r["event_id"]: r for r in shadow_rows if r["reviewer_label"]}.values():
