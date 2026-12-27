@@ -160,6 +160,10 @@ def test_timelines_include_history_cross_sources_and_sort_by_event_date(web):
         site.build(store, cfg, limit=1)
         doc = BeautifulSoup((cfg.site_dir / 'tags/shared/index.html').read_text(), 'html.parser')
         assert [a['data-post-id'] for a in doc.select('article')] == ['1', '3', '2']
+        assert not doc.select('article nav.hashtag-list')
+        assert len(doc.select('article [role=group][aria-label] a[rel=tag][aria-current=page]')) == 3
+        assert doc.select_one('.hashtag-discovery nav a[href]')
+        assert len(doc.select('nav, [role=navigation]')) <= 5
         assert len(BeautifulSoup((cfg.site_dir / 'index.html').read_text(), 'html.parser').select('article')) == 1
         assert len(BeautifulSoup((cfg.site_dir / 'tags/civictech/index.html').read_text(), 'html.parser').select('article')) == 2
         add_rule(store, 'container', 'github:channel')
