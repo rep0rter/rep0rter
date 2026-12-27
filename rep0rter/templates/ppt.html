@@ -4,15 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta name="description" content="A three-minute introduction to rep0rter: community updates, connected.">
+  <meta name="description" content="Discover civic tech projects in Taiwan with rep0rter.">
   <link rel="canonical" href="{{ ppt_base }}/ppt">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="rep0rter · Community updates, connected">
-  <meta property="og:description" content="A three-minute introduction to connected civic tech updates.">
+  <meta property="og:title" content="rep0rter · Civic tech in Taiwan">
+  <meta property="og:description" content="Discover civic tech projects in Taiwan with rep0rter.">
   <meta property="og:url" content="{{ ppt_base }}/ppt">
   {% if branding %}<meta property="og:image" content="{{ ppt_base }}/{{ branding.logo }}">{% endif %}
   <meta name="twitter:card" content="summary">
-  <title>rep0rter · Community updates, connected</title>
+  <title>rep0rter · Civic tech in Taiwan</title>
   {% if branding %}<link rel="icon" type="image/png" href="{{ ppt_base }}/{{ branding.favicon }}">{% endif %}
   <script src="{{ ppt_base }}/theme.js"></script>
   <link rel="stylesheet" href="{{ ppt_base }}/style.css?v={{ style_version }}">
@@ -32,7 +32,7 @@
       <div class="ppt-cover-copy">
         <p class="ppt-kicker" data-reveal>01 / The idea</p>
         <h1 id="title-1" data-reveal>Community updates.<br> <em>Connected.</em></h1>
-        <p class="ppt-lead" data-reveal>One place to follow what civic tech communities are building, sharing, and learning.</p>
+        <p class="ppt-lead" data-reveal>Follow what Taiwan’s civic tech communities are building and find a way to take part.</p>
         <p class="ppt-caption" data-reveal>Across communities. Across languages. Closer to the source.</p>
       </div>
       <div class="ppt-orbit" aria-hidden="true" data-reveal>
@@ -43,14 +43,14 @@
       </div>
     </section>
 
-    <section class="ppt-slide" id="slide-2" data-duration="25" aria-labelledby="title-2" data-label="Communities across borders">
-      <div class="ppt-section-head"><p class="ppt-kicker" data-reveal>02 / The communities</p><h2 id="title-2" data-reveal>Good ideas travel.<br> <em>Updates should, too.</em></h2><p class="ppt-community-intro" data-reveal>Updates from three civic tech communities, together in one timeline.</p></div>
+    <section class="ppt-slide" id="slide-2" data-duration="25" aria-labelledby="title-2" data-label="Civic tech in Taiwan">
+      <div class="ppt-section-head"><p class="ppt-kicker" data-reveal>02 / In Taiwan</p><h2 id="title-2" data-reveal>Civic tech<br> <em>in Taiwan.</em></h2><p class="ppt-community-intro" data-reveal>Find an event, follow a project or share your own progress.</p></div>
       <div class="ppt-communities" data-reveal>
-        <article><span class="ppt-community-index">TW / 01</span><h3>g0v</h3><p>Taiwan</p><a href="https://g0v.tw/" target="_blank" rel="noopener">Explore the community <span aria-hidden="true">↗</span></a></article>
-        <article><span class="ppt-community-index">JP / 02</span><h3>Code for Japan</h3><p>Japan</p><a href="https://www.code4japan.org/" target="_blank" rel="noopener">Explore the community <span aria-hidden="true">↗</span></a></article>
-        <article><span class="ppt-community-index">KR / 03</span><h3>Code for Korea</h3><p>Korea</p><a href="https://codefor.kr/" target="_blank" rel="noopener">Explore the community <span aria-hidden="true">↗</span></a></article>
+        {% for source in ppt_sources %}
+        <article><span class="ppt-community-index">TW / 0{{ loop.index }}</span><h3>{{ source.name }}</h3><p>{{ source.detail }}</p><a href="{{ ppt_base ~ source.url if source.url.startswith('/') else source.url }}" target="_blank" rel="noopener">{{ source.link }} <span aria-hidden="true">↗</span></a></article>
+        {% endfor %}
       </div>
-      <p class="ppt-bottom-note" data-reveal>Three communities. Four reading languages. One shared timeline.</p>
+      <p class="ppt-bottom-note" data-reveal>Read in four languages. Follow each story back to its source.</p>
     </section>
 
     <section class="ppt-slide ppt-showcase" id="slide-3" data-duration="45" aria-labelledby="title-3" data-label="The reader experience">
@@ -77,13 +77,13 @@
     <section class="ppt-slide" id="slide-5" data-duration="30" aria-labelledby="title-5" data-label="From public updates to shared context">
       <div class="ppt-section-head"><p class="ppt-kicker" data-reveal>05 / Under the hood</p><h2 id="title-5" data-reveal>From public updates<br><em>to shared context.</em></h2></div>
       <div class="ppt-pipeline">
-        <article data-reveal><span class="ppt-pipeline-step">01 / Collect</span><h3>Public sources</h3><p>Slack · GitHub · Mastodon<br>RSS · Public Notion</p><small>Supported source integrations</small></article>
+        <article data-reveal><span class="ppt-pipeline-step">01 / Collect</span><h3>Public sources</h3><p>g0v · OCF · GitHub<br>RSS · Public Notion</p><small>Taiwan and international sources</small></article>
         <span class="ppt-pipeline-arrow" aria-hidden="true" data-reveal>→</span>
         <article class="ppt-pipeline-core" data-reveal><span class="ppt-pipeline-step">02 / Process</span><h3>Collect. Summarize.<br>Translate.</h3><p>Python · SQLite · LLM</p><small>Keep the link to the original</small></article>
         <span class="ppt-pipeline-arrow" aria-hidden="true" data-reveal>→</span>
         <article data-reveal><span class="ppt-pipeline-step">03 / Share</span><h3>Meet readers</h3><p>Website · RSS · Telegram</p><small>Supported publishing channels</small></article>
       </div>
-      <p class="ppt-bottom-note" data-reveal>Jinja · TypeScript · CSS <span aria-hidden="true">/</span> Cloudflare Workers · GitHub Actions</p>
+      <p class="ppt-bottom-note" data-reveal>Jinja · TypeScript · CSS <span aria-hidden="true">/</span> Linux · systemd</p>
     </section>
 
     <section class="ppt-slide ppt-closing" id="slide-6" data-duration="25" aria-labelledby="title-6" data-label="The people and the invitation">

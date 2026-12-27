@@ -91,6 +91,17 @@ files are not subject to Durable Object per-generation storage budgets. Host
 units have CPU and memory limits; preserve sufficient disk space and observe
 Chromium memory use during a real build.
 
+## Taiwan coverage rollout
+
+[Taiwan-first selection](taiwan-coverage.md) retains public international feeds,
+GitHub repositories and public Notion pages. Keep the existing source lists.
+Leave `REP0RTER_CFJ_SLACK_ENABLED` unset or at `0`. After activation, check
+the next real reporting cycle. With current lists, expect `slack`, `rss`,
+`github` and `notion` in `collector_health.sources`, without `cfj_slack`.
+Check OCF and international public feed timestamps advance and CfJ Slack and
+FtO bridge cursors stay unchanged. Preserve the database, exclusions and
+outboxes. Verify the localized homepages, feeds and an older permalink.
+
 ## Migration sequence
 
 1. Generate an RSA receiver key on sky-server, mode 0600. Set only its public

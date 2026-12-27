@@ -14,13 +14,13 @@
 | #7 | 固定 ID 退出清單、外部政策 ledger、不可復活 tombstone、引用／回覆／證據傳播、撤回預覽與套用、網站／RSS／快取移除、備份還原重套政策 | 提出者身分由管理者確認；第三方快取與轉寄無法保證收回 |
 | #8 | 嚴格 JSON／四語字數契約、來源時間與絕對日期、證據 ID、提議與陳述歸屬、閉門／更正優先、有限重試、可驗證摘錄或待審 | 結構檢查不等於完全證明任意模型改寫的語意，保留可稽核證據 |
 | #9 | SQLite 線上備份、每日 7 份／每週 4 份、完整性與校驗、隔離還原演練、唯讀健康、來源骤減防護、去重管理告警、固定 log rotation、完整站台原子切換 | 使用者已明確取消異地主機備份；管理告警需設定獨立管理目的地 |
-| #10 | source registry、公開政策、格式正規化、typed metrics、穩定跨實例 ID、GitHub／Mastodon allowlist、刪除／可見性追查、來源錯誤隔離 | 正式啟用的來源見 collectors／FtO 文件；不預設訂閱任意帳號 |
+| #10 | source registry、公開政策、格式正規化、typed metrics、穩定跨實例 ID、GitHub／Mastodon allowlist、刪除／可見性追查、來源錯誤隔離 | 目前的來源範圍見[台灣報導範圍](taiwan-coverage.md)；不預設訂閱任意帳號 |
 | #11 | 離線合成 fixture、禁止 dotenv／socket、migration／ID 碰撞／失敗／並發／撤回回歸測試、Python 3.12 push／PR CI | 遠端 CI 狀態需以實際 workflow 為準 |
 | #12 | logo／favicon／OG、四語單篇永久頁／來源頁、301 篇後保留、修訂連結、撤回頁與快取更新、行動／鍵盤／深淺色 | 舊 feed GUID 維持數字 ID，避免訂閱讀者重收舊文 |
 | #13 | 一篇一圖、持久 outbox、target/message mapping、lease、429／unknown 恢復、測試目標 fail closed、撤回重建已確認的舊合併訊息 | 舊的只有整數 message ID 需人工確認 chat 與完整同包內容；不盲目刪除或重送 |
 | #15 | Notion 入口的來源發現、單頁限定、屬性型別白名單、schema 名稱解析、靜默空回應與部分讀取的偵測、限流記為未解析、GitHub 可選 token、maintenance 每週提案且不進 health、以既有排除台帳記錄不納入 | 未文書端點預期會壞，壞了只停提案；四列申報但未回傳的資料原因未明；與 `collectors/notion.py` 讀同一批未文書端點，配管重複待整併；該 collector 啟用後活動／募集資料庫已納入採集，早期「暫不報導」的結論不再適用 |
 
-## 最新使用者偏好
+## 2026 年 9 月的編輯設定
 
 GitHub bot／Slack GitHub integration、依賴更新、CI 與例行維護不是新聞；採集前、既存資料
 選稿前與輸出前都套用 automation 排除。正式站曾出現的 5 篇自動通知已依使用者要求撤下。
@@ -32,7 +32,7 @@ GitHub 僅接收具體成果、協作邀請或對使用者有實質影響的人�
 unknown 發送不盲重試、來源增量有界、影子評分不自動升級，以及 Docker 掛載 data 父目錄後
 原子切換 site symlink。既有文章 ID／RSS GUID 保持不變。異地備份依最新使用者指示省略。
 
-相關操作：[採集與來源](collectors.md)、[日韓來源核實](fto-sources.md)、[編輯規則](editorial-policy.md)、
+相關操作：[採集與來源](collectors.md)、[歷史日韓來源核實](fto-sources.md)、[編輯規則](editorial-policy.md)、
 [主題與修訂](stories.md)、[維運](operations.md)、[Telegram 恢復](telegram-delivery.md)。
 
 ## 2026-09-19 Notion 來源發現（#15）

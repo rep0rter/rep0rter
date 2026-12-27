@@ -165,6 +165,7 @@ def test_optouts_apply_before_persistence_and_container_fetch(tmp_path, monkeypa
 
 
 def test_registry_routes_configured_archive_and_isolates_failure(tmp_path, monkeypatch):
+    monkeypatch.setenv('REP0RTER_CFJ_SLACK_ENABLED', '1')
     monkeypatch.setenv('REP0RTER_FEEDS', cfj.URL + '/,https://example.test/rss')
     monkeypatch.setenv('REP0RTER_RSS_FEEDS', cfj.URL)
     monkeypatch.setattr(registry.rss, 'collect', Mock(return_value=0))
@@ -221,6 +222,7 @@ def test_wider_backfill_revisits_chunks_skipped_by_a_partial_recent_scan(tmp_pat
 
 
 def test_registry_limits_backfill_to_cfj_source(tmp_path, monkeypatch):
+    monkeypatch.setenv('REP0RTER_CFJ_SLACK_ENABLED', '1')
     monkeypatch.setenv('REP0RTER_FEEDS', cfj.URL + '/')
     monkeypatch.setenv('REP0RTER_CFJ_COLLECT_DAYS', '90')
     collect = Mock(return_value=0)

@@ -7,6 +7,7 @@ import time
 from dataclasses import replace
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from .coverage import in_scope
 from .policy import event_allowed
 from .slack_text import links_in, to_plain
 from .sources import plain_text, automated, rss_byline
@@ -239,6 +240,7 @@ def expand_candidates(store,cfg,picked,now):
         JOIN posts p ON p.event_id=e.id JOIN story_events se ON se.event_id=e.id
         WHERE e.kind!='story_update' ''').fetchall():
         event=store._row_to_event(row)
+        if not in_scope(event): continue
         anchor = anchor_id(event)
         recovered_original = store.get_event(anchor) if anchor != event.id else event
         restored_context = (row['prior_fingerprint'] == hashlib.sha256(b'').hexdigest()
@@ -307,9 +309,9 @@ def expand_candidates(store,cfg,picked,now):
         WHERE e.kind='thread_reply' AND e.ts BETWEEN ? AND ? ORDER BY e.ts ASC''',
         (now-cfg.max_item_age_hours*3600,now+300)).fetchall():
         reply=store._row_to_event(row)
-        if not event_allowed(store,reply) or automated(reply) or not UPDATE.search(reply.text): continue
+        if not in_scope(reply) or not event_allowed(store,reply) or automated(reply) or not UPDATE.search(reply.text): continue
         root=store.get_event(reply.parent_id)
-        if not root or not root.text or not event_allowed(store,root): continue
+        if not root or not root.text or not in_scope(root) or not event_allowed(store,root): continue
         story=assign(store,root,now)
         if story in seen: continue
         history=store.conn.execute('SELECT * FROM story_posts WHERE story_id=? ORDER BY revision DESC',(story,)).fetchall()
@@ -322,7 +324,7 @@ def expand_candidates(store,cfg,picked,now):
         # Coverage tracks IDs, so compare the last published text as well.
         fresh=sorted((r for r in (store._row_to_event(row) for row in reply_rows)
                       if (r.id not in covered or prior_fingerprints.get(r.id) != fingerprint(r))
-                      and event_allowed(store,r) and not automated(r) and material_reply(r,root)),key=lambda r:(r.ts,r.id))
+                      and in_scope(r) and event_allowed(store,r) and not automated(r) and material_reply(r,root)),key=lambda r:(r.ts,r.id))
         if not fresh or not history: continue
         content='\n'.join(normalized(r) for r in fresh)
         digest=hashlib.sha256((fingerprint(root)+'\n'+content).encode()).hexdigest()

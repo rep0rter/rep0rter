@@ -9,6 +9,7 @@ from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
 
 from . import slack_archive as api
 from .state import BudgetExceeded, BudgetSession, Metrics, persist, read_state, write_state
+from ..coverage import FTO_CHANNEL
 from ..store import Container
 from ..sources import automated
 from ..slack_text import mention_names_from_html
@@ -237,6 +238,10 @@ def collect(store, days=2, max_channels=None, session=None, *, metrics=None, req
     previous_count = previous_health.get('last_good_directory_count', previous_health.get('containers', 0))
     if previous_count and len(channels) < previous_count * .5:
         raise RuntimeError(f'archive public directory suddenly shrank from {previous_count} to {len(channels)}; retaining prior state')
+    # Filter before selecting pages, refreshing stored roots, resolving
+    # public shares or repairing archived links. Keep the raw directory count.
+    directory_count = len(channels)
+    channels = [ch for ch in channels if ch.id != FTO_CHANNEL]
     public_ids = {ch.id for ch in channels}
     fragments = reconcile_permalinks(store, session, public_ids, now)
     failures, total, transport_failures = 0, 0, 0
@@ -402,8 +407,18 @@ def collect(store, days=2, max_channels=None, session=None, *, metrics=None, req
     with store.conn:
         write_state(store, 'slack:root_refresh', queue)
     missing = store.conn.execute("SELECT DISTINCT e.parent_id FROM events e LEFT JOIN events root ON root.id=e.parent_id WHERE e.source='slack' AND e.parent_id IS NOT NULL AND root.id IS NULL").fetchall()
-    tracked = store.conn.execute("SELECT e.id FROM events e WHERE e.source='slack' AND e.kind='message' AND e.ts>=? AND NOT EXISTS(SELECT 1 FROM event_tombstones t WHERE t.event_id=e.id) AND json_extract(e.meta,'$.deleted_at') IS NULL ORDER BY e.last_seen LIMIT 100", (now - 48*3600,)).fetchall()
-    older = store.conn.execute("SELECT e.id FROM events e WHERE e.source='slack' AND e.kind='message' AND e.ts<? AND NOT EXISTS(SELECT 1 FROM event_tombstones t WHERE t.event_id=e.id) AND json_extract(e.meta,'$.deleted_at') IS NULL ORDER BY e.last_seen LIMIT 2", (now - 48*3600,)).fetchall()
+    # Filter before LIMIT. Disabled archives never refresh their last_seen,
+    # so otherwise their oldest rows can occupy both maintenance slots forever.
+    def refresh_ids(comparison, limit):
+        return store.conn.execute(f"""SELECT e.id FROM events e
+            WHERE e.source='slack' AND e.kind='message' AND e.ts{comparison}?
+              AND e.container_id<>? AND e.container_id NOT LIKE 'slack:cfj:%'
+              AND NOT EXISTS(SELECT 1 FROM event_tombstones t WHERE t.event_id=e.id)
+              AND json_extract(e.meta,'$.deleted_at') IS NULL
+            ORDER BY e.last_seen LIMIT ?""", (now - 48*3600, 'slack:' + FTO_CHANNEL, limit)).fetchall()
+
+    tracked = refresh_ids('>=', 100)
+    older = refresh_ids('<', 2)
     due_ids = pending | {r[0] for r in missing} | {r[0] for r in tracked} | {r[0] for r in older}
     missing_ids = {r[0] for r in missing}
     root_attempts = 0
@@ -513,7 +528,7 @@ def collect(store, days=2, max_channels=None, session=None, *, metrics=None, req
     with store.conn:
         write_state(store, 'slack:root_refresh', queue)
         write_state(store, 'slack:health', {'last_attempt_at': now, 'containers': len(channels), 'failed_channels': failures,
-                   'healthy': failures == 0, 'available': transport_failures == 0, 'history_complete': failures == 0, 'reasons': reasons, 'last_good_directory_count': len(channels), 'fingerprint': hashlib.sha256(repr(channels).encode()).hexdigest(),
+                   'healthy': failures == 0, 'available': transport_failures == 0, 'history_complete': failures == 0, 'reasons': reasons, 'last_good_directory_count': directory_count, 'fingerprint': hashlib.sha256(repr(channels).encode()).hexdigest(),
                    'metrics': asdict(metrics), 'catch_up': catch_up})
     from .registry import record_source_error
     for channel, reason in reasons.items():

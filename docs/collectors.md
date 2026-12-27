@@ -1,14 +1,18 @@
 # 增量採集與公開來源
 
-`rep0rter.collectors.registry.collect_all` 是排程入口。Slack 維持預設來源；GitHub、Mastodon、RSS、Notion 必須明列允許來源，不會自動擴張追蹤範圍。
+排程從 `rep0rter.collectors.registry.collect_all` 進入。預設使用[台灣報導範圍](taiwan-coverage.md)，讀取 g0v 公開存檔並跳過 `#facing-the-ocean`，同時依清單採集 OCF、海外公開網站與專案。以下為精簡設定，完整範例見 [.env.example](../.env.example)。
 
 ```dotenv
-REP0RTER_GITHUB_REPOS=owner/repository,another/project
-REP0RTER_MASTODON_ACCOUNTS=https://social.example/@civic
-REP0RTER_FEEDS=https://slack-archive-2fl.pages.dev/,https://codefor.kr/boards/news.xml,https://codefor.kr/boards/civic-tech-projects.xml,https://code4japan-community.notion.site/Home-9dd9cd85f07942c1bd5f6ef73efdb122,https://civictech.kr/boards/news.xml,https://www.odf.or.kr/archive-project,https://medium.com/feed/codeforkorea,https://coop.campaigns.do/boards/news.xml,https://www.code4japan.org/news,https://note.com/codefortokushima/rss,https://ocf.tw/feed.xml,https://blog.ocf.tw/feeds/posts/default?alt=rss,https://www.mysociety.org/feed/,https://blog.okfn.org/feed/,https://decidim.org/blog/feed.xml,https://democracyclub.org.uk/blog/feed/,https://civictech.guide/
+REP0RTER_CFJ_SLACK_ENABLED=0
+REP0RTER_FEEDS=https://ocf.tw/feed.xml,https://blog.ocf.tw/feeds/posts/default?alt=rss,https://www.code4japan.org/news,https://codefor.kr/boards/news.xml
+REP0RTER_RSS_FEEDS=
 REP0RTER_COLLECT_REQUEST_BUDGET=80
-REP0RTER_COLLECT_DAILY_BUDGET=1500
+REP0RTER_COLLECT_DAILY_BUDGET=1800
 ```
+
+台灣優先適用於選稿順序。其他公開資料仍按明列清單抓取。新增來源前請核對公開用途、社群意願與退出方式。
+
+## GitHub 與 Mastodon
 
 GitHub 使用公開無認證 REST API：先確認 repository `private=false`，擷取已發布 release、具有明確協作標籤（`help wanted`、`good first issue`、`collaboration` 等）的 issue，以及有 `Impact`／`Outcome`／`成果`／`影響` 段落的 merged PR。release 至少需要 80 字元實質說明；issue 除標籤外需要 40 字元以上正文及明確協作邀請；PR 至少需要 40 字元的影響說明；日文／韓文／英文 Summary 類段落則須同時具備具體公民用途與功能效益、至少 100 字元。所有原始候選仍經編輯政策，標籤不是自動推播許可。Mastodon 只接受配置 URL 完全匹配的本機 account 與 `public` 原創 status；保留 CW，boost 不建立獨立候選，回覆保存為不同 kind，不獨立當新聞。物件 ID 以完整 canonical URI 計算，不會讓不同 instance 的 numeric ID 碰撞。
 
@@ -20,16 +24,20 @@ GitHub 使用公開無認證 REST API：先確認 repository `private=false`，�
 每輪每個 feed 只抓一次，沿用共用 request budget、錯誤隔離、Retry-After 退避及退出政策。
 若本輪額度少於 feed 數量，按最後實際嘗試時間輪流優先採集；尚未發出請求的來源保留原嘗試時間，
 下一輪優先補抓，避免設定清單後段永久取不到內容。未完成的 budget debt 仍列入來源錯誤。
-目前加入 Code for Korea 的兩個獨立來源：[新聞公告](https://codefor.kr/boards/news.xml)及[公民科技專案典藏](https://codefor.kr/boards/civic-tech-projects.xml)。兩者無須認證，保留各自的 feed 標題、摘要、原文連結及含時區的 `pubDate`。
-專案典藏是專案介紹清單，`pubDate` 是典藏條目的日期，不能據此推論專案剛推出。加入來源不會自動匯入整個歷史典藏，也不會把舊專案當成新發布。
+OCF 官網與部落格是獨立來源，保留各自的標題、摘要、原文連結與含時區的發布時間。
 事件以 feed URL + GUID 去重；缺 GUID 時使用文章連結。優先讀取 `content:encoded` 並標記 `content_scope=feed_content`；缺少有效內容時讀取 description、標記 `feed_excerpt`。兩者皆轉純文字，不宣稱 feed 必然包含全文，也不自動抓取文章頁。Medium 的 `dc:creator` 保留為作者；更新日期不取代原始 `pubDate`。
 首次只納入採集時間窗內的文章；每輪重新讀取 feed 內已存項目以更新文字。RSS 只代表目前提供的項目，無法保證補回已離開 feed 的歷史文章；項目消失不視為刪文。
 無效 XML／JSON、文章日期或連結會使該 feed 本輪失敗並保留上次成功狀態。
 Atom 使用原始 published；只有 updated 時保存為更新紀錄但不選作新新聞。JSON Feed 同樣優先 date_published，僅有 date_modified 時不作新發布。RSS 1.0 使用 Dublin Core 日期；皆必須有明確時區，不使用抓取時間冒充發布時間。Atom 相對文章連結會依 xml:base 解析；不讀取 content src、next_url 或其他額外頁面。各格式沿用既有 rss 來源 ID、退出政策、budget 與健康狀態。
 RSS 文章仍需通過既有主題、內容及新鮮度選稿規則，不會僅因在 feed 中就發布。
-新聞來源退出 ID 為 `rss-feed:https://codefor.kr/boards/news.xml`；專案典藏為 `rss-feed:https://codefor.kr/boards/civic-tech-projects.xml`。個別文章沿用儲存的 `rss:` 事件 ID。
+OCF 官網的退出 ID 為 `rss-feed:https://ocf.tw/feed.xml`，部落格為 `rss-feed:https://blog.ocf.tw/feeds/posts/default?alt=rss`。個別文章沿用儲存的 `rss:` 事件 ID。
 
-另外啟用 [Civic Tech Network 活動典藏](https://civictech.kr/boards/news.xml)及 [Code for Korea Medium](https://medium.com/feed/codeforkorea)，各自保留 feed 標題，Civic Tech Network 不歸入 Code for Korea。Medium 目前提供歷史文章；不因新增來源就當成新消息。
+## 海外公開來源的特殊格式
+
+### Code for Korea 公告與專案
+
+[新聞公告](https://codefor.kr/boards/news.xml)與[公民科技專案典藏](https://codefor.kr/boards/civic-tech-projects.xml)是兩個來源。典藏條目的 `pubDate` 只表示收錄時間，不能推論專案剛推出。
+[Code for Korea Medium](https://medium.com/feed/codeforkorea) 的歷史文章沿用原始日期。[Civic Tech Network](https://civictech.kr/boards/news.xml) 是獨立組織，請分開歸屬。
 
 ### Open Data Forum 專案典藏
 
@@ -133,11 +141,11 @@ root 可在六小時退避內再嘗試一次；成功、未找到精確主文或
 
 `tests/test_collectors_incremental.py` 與 `tests/test_public_sources.py` 使用合成 API 回應與離線 transport，覆蓋多於 100 筆、短頁、after/before、晚到與重複、空 subtype／0 回應、resume、交易中斷、reaction 撤回、舊 root 補抓、來源隔離、每日 quota、公開性、CW、boost、跨 instance、退出與刪除。
 
-已核對的小型日韓來源與實際 HTTP 驗證見 [FtO 來源](fto-sources.md)。Slack 頭貼支援 24/32/48/72/192/512/1024/original，明確 is_custom_image=false 時使用名字縮寫，不冒用預設圖案。
+Slack 頭貼支援 24/32/48/72/192/512/1024/original，明確 is_custom_image=false 時使用名字縮寫，不冒用預設圖案。
 
-## Code for Japan Slack 靜態封存
+## Code for Japan Slack 靜態封存（預設關閉）
 
-把 `https://slack-archive-2fl.pages.dev/` 加入 `REP0RTER_FEEDS`，排程入口會使用
+與社群確認採集範圍後，設定 `REP0RTER_CFJ_SLACK_ENABLED=1` 並把 `https://slack-archive-2fl.pages.dev/` 加入 `REP0RTER_FEEDS`，排程入口會使用
 `cfj_slack` 採集器，不把首頁當 RSS。`rep0rter feeds probe` 可驗證公開頻道列表。
 無需 Slack OAuth、token 或原始 JSON 匯出；2026-10-02 實測公開列表包含
 `03_events` 與 `test-archive`（重複 sidebar 連結只計一次）。
@@ -158,17 +166,5 @@ root 可在六小時退避內再嘗試一次；成功、未找到精確主文或
 HTML 沒有完整 Slack subtype、bot_id、app_id 或刪除紀錄，且上游封存有缺日；
 成功讀完已公開的頁面不代表完整 Slack 歷史，也無法保證辨識所有 app 代貼。
 metadata 明列 `actor_metadata_complete=false` 與 `archive_generated_at`。
-Production reporting workflow 已透過 `REPORT_ADDITIONAL_FEEDS` 加入此 URL，
-runner 載入 private configuration 後合併來源，不修改 GitHub Actions secrets。
-本機仍需加入 `REP0RTER_FEEDS`。部署仍依 `docs/cloudflare.md`。
 
-### 補抓 CfJ 歷史資料
-
-手動執行 Production reporting 的 `report` mode，設定 `cfj_days=90`，即在該輪
-補抓近 90 天的 CfJ 公開訊息。此輸入只改變 CfJ 的時間範圍，其餘來源、每輪／
-每日請求額度與新聞時效判斷沿用原設定。原始 timestamp 不改成採集時間，
-歷史事件不會因補入資料庫自動成為今日新聞。下次排程未帶此輸入時回到設定的
-預設範圍，已保存訊息仍可刷新。允許 1–365 天；尚未完成的窄範圍掃描遇到擴大
-時間範圍時，重新遍歷已略過的 chunk，避免漏掉歷史訊息。
-
-本機可用 `REP0RTER_CFJ_COLLECT_DAYS=90` 指定同一個來源專用設定。
+只有網址時不會啟動此採集器，也不會改走 RSS。啟用後可用 `REP0RTER_CFJ_COLLECT_DAYS` 指定 1–365 天的時間窗，僅影響 CfJ。正式環境由 [sky-server](sky-server.md) 執行，舊 GitHub 排程維持停用。

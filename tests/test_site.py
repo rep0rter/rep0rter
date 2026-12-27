@@ -1203,11 +1203,27 @@ def test_public_presentation_contains_three_minute_talk_and_sourced_credits(publ
     names = [person.get_text(strip=True) for person in deck.select('.ppt-team li a')]
     assert names == [person['name'] for person in TEAM]
     assert len(names) == 8
+    assert 'Taiwan' in deck.select_one('#slide-2').get_text()
     for source in SOURCES:
-        assert deck.select_one(f'a[href="{source["url"]}"]')
+        link = source['url']
+        if link.startswith('/'):
+            link = cfg.site_url + link
+        assert deck.select_one(f'.ppt-communities a[href="{link}"]')
     iframe = deck.select_one('iframe[data-src]')
     assert iframe.has_attr('inert') and iframe['tabindex'] == '-1'
     assert local_path(cfg, iframe['data-src']).is_file()
     assert deck.select_one('[data-slide-prev]') and deck.select_one('[data-slide-next]')
     for asset in ('ppt.js', 'ppt.css'):
         assert (cfg.site_dir / asset).stat().st_size > 0
+
+
+def test_home_and_feed_describe_taiwan_in_every_edition(published_site):
+    _, cfg, _, _, _ = published_site
+    for lang, local_name in [('zh-TW', '台灣'), ('en', 'Taiwan'), ('ja', '台湾'), ('ko', '대만')]:
+        home, feed = EDITIONS[lang]
+        page = html(cfg.site_dir / home)
+        assert local_name in page.select_one('h1').get_text()
+        assert page.select_one('footer a[href="https://g0v-tw.slack.com/archives/C069ARZJNE9"]')
+        assert local_name in page.select_one('meta[name="description"]')['content']
+        channel = ElementTree.parse(cfg.site_dir / feed).find('channel')
+        assert local_name in channel.findtext('title') and local_name in channel.findtext('description')

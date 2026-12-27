@@ -1,17 +1,28 @@
 # Editorial selection and grounded writing
 
 Issues #2 and #8 use a versioned policy (`eligibility-v2`) and writer contract
-(`grounded-four-locale-v3`). New databases get append-only decision and writer
+(`grounded-four-locale-v9`). New databases get append-only decision and writer
 audit tables automatically when evaluated. Audit records contain source text;
 they are internal operational records and must follow the same backup/access
 and opt-out retention rules as the event store.
 
+## Taiwan coverage
+
+Focus on civic technology in Taiwan, including public impact, project milestones
+and ways to participate. International collaboration is welcome. Do not infer
+nationality, location or a connection to Taiwan from language or channel alone.
+After the standard threshold, prioritize g0v Slack, OCF feeds and configured
+repositories in the g0v, ocftw and cofacts organizations. Within each group
+retain score and recency order. Apply this priority again after deduplication,
+keeping unchanged held drafts behind fresh evidence. Public international
+sources remain eligible. [Chat exclusions](taiwan-coverage.md) also cover cached
+evidence, revisions and translation backfills.
+Historical stories keep their URLs and remain subject to the withdrawal policy.
+
 ## Rollout and evaluation
 
 `python -m rep0rter acceptance-report` combines editorial evidence with the
-retained collection metrics and configured request limits. The production Actions
-runner prints this aggregate after reporting, so Cloudflare observations can be
-reviewed without exporting the private database. A reviewed decision remains
+retained collection metrics and configured request limits. The command reports aggregates without exporting the private database. A reviewed decision remains
 bound to its original evidence snapshot; a later unreviewed observation neither
 erases it nor inherits its label. Latest-observation coverage is reported
 separately from the latest reviewed snapshot per event.

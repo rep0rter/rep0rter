@@ -21,8 +21,7 @@ TEAM = [
 ]
 
 SOURCES = [
-    {'name': 'Project notes', 'url': PROJECT_NOTE, 'detail': 'What We Built on 2026-09-19'},
-    {'name': 'g0v', 'url': 'https://g0v.tw/', 'detail': 'Taiwan civic-tech community'},
-    {'name': 'Code for Japan', 'url': 'https://www.code4japan.org/', 'detail': 'Official community name'},
-    {'name': 'Code for Korea', 'url': 'https://codefor.kr/', 'detail': '코드포코리아'},
+    {'name': 'g0v', 'detail': 'Public Slack archive', 'url': 'https://g0v-slack-archive.g0v.ronny.tw/', 'link': 'Browse the archive'},
+    {'name': 'OCF', 'detail': 'Open Culture Foundation', 'url': 'https://ocf.tw/', 'link': 'Read the news'},
+    {'name': 'Projects', 'detail': 'Community contributions', 'url': '/write?lang=EN', 'link': 'Share an update'},
 ]
