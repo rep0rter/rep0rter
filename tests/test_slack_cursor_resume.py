@@ -15,6 +15,8 @@ from rep0rter.store import Store
 LOWER = Decimal('1789500000')
 NEW = '1789571778.900005'
 OLD = '1789571777.383129'
+HIGH = '1789586177.383129'
+LATE = '1789575377.383129'  # Three hours before HIGH, above the first committed cursor.
 
 
 def month_html(*timestamps):
@@ -199,3 +201,119 @@ def test_uncertain_durable_checkpoint_aborts_without_recoverable_error_state(tmp
             inc.collect(store, session=budget)
         assert read_state(store, 'slack:C') == {'last_complete_ts': str(LOWER)}
         assert read_state(store, 'slack:health') == {}
+
+
+@pytest.fixture
+def catch_up(tmp_path, monkeypatch):
+    now = 1789586500
+    channel = inc.api.ChannelRow('C', 'synthetic', '', '', 10, 2,
+                                datetime.fromtimestamp(float(HIGH), timezone.utc))
+    monkeypatch.setattr(inc.time, 'time', lambda: now)
+    monkeypatch.setattr(inc.api, 'fetch_channels', lambda _: [channel])
+
+    def run(*pages, count, elapsed=60):
+        nonlocal now
+        now += elapsed
+        channel.total_messages = count
+        session, budget = transport(monkeypatch, pages, limit=len(pages))
+        with Store(tmp_path / 'db') as store:
+            inc.collect(store, session=budget)
+            state = read_state(store, 'slack:C')
+            health = read_state(store, 'slack:health')
+        assert session.get.call_count == len(pages)
+        return session.get.call_args_list[0].kwargs['params'], state, health
+
+    return run
+
+
+def messages(*timestamps):
+    return [{'ts': ts, 'text': 'Synthetic civic update'} for ts in timestamps]
+
+
+@pytest.mark.parametrize('legacy_change', [False, True])
+def test_late_arrival_above_resumed_cursor_is_stored_before_healthy(tmp_path, catch_up, legacy_change):
+    _, first, _ = catch_up(messages(HIGH, OLD), count=2)
+    assert first['pending_before'] == OLD
+    if legacy_change:
+        # Older collectors recorded the changed count but no recheck bound.
+        with Store(tmp_path / 'db') as store, store.conn:
+            write_state(store, 'slack:C', dict(first, total_messages=3, head_changed=True))
+    params, resumed, health = catch_up(messages(OLD), month_html(HIGH, LATE, OLD), count=3)
+    assert params['before'] == '1789571778'
+    assert resumed['error'] == inc.HEAD_PENDING and not health['history_complete']
+    with Store(tmp_path / 'db') as store:
+        assert store.get_event('slack:C:' + LATE) is None
+
+    params, final, health = catch_up(messages(HIGH, LATE, OLD), count=3)
+    with Store(tmp_path / 'db') as store:
+        assert {r[0] for r in store.conn.execute('SELECT id FROM events')} == {
+            'slack:C:' + ts for ts in (HIGH, LATE, OLD)}
+    assert params['after'] == '1789571777'
+    assert final['last_complete_ts'] == HIGH and not final['gap']
+    assert health['healthy'] and health['history_complete']
+    assert health['catch_up']['pending_channels'] == 0
+
+
+def test_busy_rechecks_advance_and_return_to_normal_overlap(tmp_path, catch_up):
+    earlier = '1789560000.000001'
+    normal = str(Decimal(HIGH) - inc.OVERLAP)
+    catch_up(messages(HIGH, normal, OLD), count=5)
+    params, state, _ = catch_up(messages(OLD, earlier), count=6)
+    assert params['before'] == '1789571778' and state['pending_before'] == earlier
+    params, state, _ = catch_up(messages(earlier, '1789300000'), count=7)
+    assert params['before'] == '1789560001' and state['error'] == inc.HEAD_PENDING
+
+    # Both the original scan and the recheck span multiple runs. Every run
+    # changes the directory, but only one pass needs the extended interval.
+    head = '1789586501.000001'
+    params, state, health = catch_up(messages(head, HIGH, normal, LATE, OLD), count=8)
+    assert params['after'] == '1789560000'
+    assert state['pending_lower'] == earlier and state['pending_before'] == OLD
+    assert not health['history_complete']
+    params, state, health = catch_up(messages(OLD, earlier), count=9)
+    assert params['before'] == '1789571778'
+    assert state['last_complete_ts'] == head and state['error'] == inc.HEAD_PENDING
+    assert not health['history_complete']
+
+    # Cover a new arrival inside the recheck's own overlap, even though the
+    # newer high-water mark would now miss it. Leave the older history behind.
+    recent = '1789579000.000001'
+    params, state, health = catch_up(messages(head, HIGH, recent, normal), count=10)
+    assert params['after'] == '1789578977' and health['history_complete']
+    assert not state['pending_before'] and not state.get('head_changed')
+    with Store(tmp_path / 'db') as store:
+        assert store.get_event('slack:C:' + LATE)
+        assert store.get_event('slack:C:' + recent)
+    params, _, health = catch_up(messages(head, HIGH), messages(HIGH, recent), count=11)
+    assert params['after'] == str(int(Decimal(head)) - inc.OVERLAP) and health['healthy']
+
+
+def test_recheck_survives_budget_and_rollback_and_respects_exclusions(tmp_path, catch_up, monkeypatch):
+    from rep0rter import policy
+    from rep0rter.collectors import state
+
+    catch_up(messages(HIGH, OLD), count=2)
+    catch_up(messages(OLD), month_html(HIGH, LATE, OLD), count=3)
+    params, pending, health = catch_up([], count=3)
+    assert 'budget exhausted' in pending['error'] and not health['history_complete']
+    assert params['after'] == '1789571777'
+    excluded = '1789575378.000001'
+    with Store(tmp_path / 'db') as store:
+        policy.add_rule(store, 'event', 'slack:C:' + excluded)
+
+    def fail_after_events(store, key, candidate):
+        assert store.conn.in_transaction and store.get_event('slack:C:' + LATE)
+        raise RuntimeError('synthetic rollback')
+
+    page = messages(HIGH, excluded, LATE, OLD)
+    with monkeypatch.context() as patch:
+        patch.setattr(state, 'write_state', fail_after_events)
+        _, failed, health = catch_up(page, count=4)
+    assert failed['error'] == 'synthetic rollback' and not health['history_complete']
+    with Store(tmp_path / 'db') as store:
+        assert store.get_event('slack:C:' + LATE) is None
+    params, _, health = catch_up(page, count=4, elapsed=3600)
+    assert params['after'] == '1789571777' and health['history_complete']
+    with Store(tmp_path / 'db') as store:
+        assert store.get_event('slack:C:' + LATE)
+        assert not store.get_event('slack:C:' + excluded)
