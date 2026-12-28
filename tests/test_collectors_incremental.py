@@ -370,6 +370,7 @@ def test_filtered_empty_head_verified_by_unfiltered_old_month(monkeypatch):
 @pytest.mark.parametrize('html', [
     '<html>Login required</html>',
     quiet_html().replace('CQUIET', 'OTHER'),
+    quiet_html().replace('&quot;ts&quot;', '&quot;channel&quot;:&quot;OTHER&quot;,&quot;ts&quot;'),
     quiet_html().replace('2025-11', '2026-09'),
     quiet_html().replace('class="message"', 'class="unknown"'),
     quiet_html().replace('&quot;ts&quot;', '&quot;missing_timestamp&quot;'),
