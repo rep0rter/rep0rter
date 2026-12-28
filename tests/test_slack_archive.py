@@ -186,6 +186,8 @@ def test_root_html_uses_exact_metadata_and_restores_author(monkeypatch):
 @pytest.mark.parametrize('channel,month,rows', [
     ('OTHER', '2026-09', [{'ts': '1789785807.859239'}]),
     ('C', '2026-08', [{'ts': '1789785807.859239'}]),
+    ('C', '2026-09', [{'ts': '1789785807.859239', 'channel': 'OTHER'},
+                      {'ts': '1789785807.859239', 'channel': 'C'}]),
     ('C', '2026-09', [{'ts': '1789785807.859240'}]),
     ('C', '2026-09', [{'ts': '1789785807.859239', 'thread_ts': '1789785000'}]),
 ])
