@@ -5,6 +5,7 @@ import hashlib
 import logging
 import tempfile
 import shutil
+import stat
 import os
 import uuid
 import json
@@ -355,6 +356,58 @@ class _StagingConfig:
         self.site_dir.mkdir(parents=True,exist_ok=True)
 
 
+def _lstat_if_present(path):
+    # Path.exists() and is_symlink() suppress all OSErrors on Python 3.14.
+    # An unreadable entry may still be serving a generation.
+    try:
+        return path.lstat()
+    except FileNotFoundError:
+        return None
+
+
+def _symlink_target(path):
+    entry = _lstat_if_present(path)
+    if entry is not None and stat.S_ISLNK(entry.st_mode):
+        return path.readlink()
+    return None
+
+
+def _restore_legacy(site_dir, legacy):
+    if legacy is None:
+        return
+    path, original = legacy
+    moved = _lstat_if_present(path)
+    if moved is not None and stat.S_ISDIR(moved.st_mode) and os.path.samestat(original, moved):
+        # Another CLI may have called ensure_dirs(). POSIX rename replaces an
+        # empty directory atomically and refuses a nonempty one or a symlink.
+        try:
+            path.rename(site_dir)
+        except NotADirectoryError:
+            # A link or file occupies the entry, even if the probe failed.
+            pass
+
+
+def _recover_generation(site_dir, staged, pointer, legacy):
+    try:
+        # An interrupt can arrive after replace succeeded. If the probe fails,
+        # skip both deletions but still try to restore the old directory.
+        target = staged.relative_to(site_dir.parent)
+        current = _symlink_target(site_dir) if pointer is not None else None
+        if current is not None:
+            legacy = None  # Never restore over a known link.
+            if current == target:
+                return
+
+        # Reclaim the failed build's space before moving a legacy directory back.
+        try:
+            shutil.rmtree(staged, ignore_errors=True)
+        finally:
+            if pointer is not None and _symlink_target(pointer) == target:
+                pointer.unlink()
+    finally:
+        _restore_legacy(site_dir, legacy)
+
+
 def build(store: Store, cfg: Config, limit: int = 300) -> Path:
     """Publish a complete generation via relative symlink; mount data parent in Docker."""
     if services.get() is not None:
@@ -365,10 +418,11 @@ def build(store: Store, cfg: Config, limit: int = 300) -> Path:
     with (cfg.data_dir/'site-build.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
         staged=releases/uuid.uuid4().hex
+        runtime = services.get()
+        native = runtime is not None and hasattr(runtime, 'begin_site_generation')
+        pointer = legacy = None
         staged.mkdir()
         try:
-            runtime = services.get()
-            native = runtime is not None and hasattr(runtime, 'begin_site_generation')
             if native:
                 runtime.begin_site_generation(staged)
             if not native and (cfg.site_dir/'cards').exists():
@@ -376,13 +430,26 @@ def build(store: Store, cfg: Config, limit: int = 300) -> Path:
             _build(store,_StagingConfig(cfg,staged),limit)
             pointer=cfg.data_dir/('.site-'+uuid.uuid4().hex)
             pointer.symlink_to(staged.relative_to(cfg.data_dir),target_is_directory=True)
-            if cfg.site_dir.exists() and not cfg.site_dir.is_symlink():
-                cfg.site_dir.rename(releases/('legacy-'+uuid.uuid4().hex))
+            current = _lstat_if_present(cfg.site_dir)
+            if current is not None and not stat.S_ISLNK(current.st_mode):
+                destination = releases / ('legacy-' + uuid.uuid4().hex)
+                legacy = destination, current
+                cfg.site_dir.rename(destination)
             pointer.replace(cfg.site_dir)
-        except BaseException:
-            if native:
-                runtime.abort_site_generation()
-            shutil.rmtree(staged,ignore_errors=True)
+        except BaseException as failure:
+            try:
+                try:
+                    if native:
+                        runtime.abort_site_generation()
+                finally:
+                    _recover_generation(cfg.site_dir, staged, pointer, legacy)
+            except (Exception, KeyboardInterrupt) as cleanup_error:
+                message = f"Site generation recovery failed ({type(cleanup_error).__name__})"
+                log.error(message)
+                if failure.__cause__ is None and failure.__context__ is None:
+                    raise failure from cleanup_error
+                if hasattr(failure, "add_note"):
+                    failure.add_note(message)
             raise
         # Withdrawals purge every older generation so old private assets cannot linger.
         old=sorted((p for p in releases.iterdir() if p!=staged),key=lambda p:p.stat().st_mtime,reverse=True)
