@@ -70,6 +70,83 @@ def test_host_health_reports_source_without_private_error_or_database_writes(tmp
     assert client.get('/healthz').json['scheduled'] is True
 
 
+def _check_collector_health(tmp_path, monkeypatch, raw):
+    from rep0rter import operations
+    from rep0rter.config import Config
+    from rep0rter.store import Store
+    from rep0rter.web import create_app
+    monkeypatch.setenv('REP0RTER_HOST_ROOT', str(tmp_path))
+    cfg = Config(data_dir=tmp_path)
+    cfg.site_dir.mkdir()
+    (cfg.site_dir / 'index.html').touch()
+    with Store(cfg.db_path) as store:
+        store.set_kv('collector_health', raw)
+    before = cfg.db_path.read_bytes()
+    response = create_app(cfg).test_client().get('/healthz')
+    report = operations.check_health(cfg.db_path, now=200, min_free_bytes=0)
+    assert cfg.db_path.read_bytes() == before
+    return response, report
+
+
+@pytest.mark.parametrize('raw', [
+    None, 'null', '[]', 'false', '42', '"private-synthetic"', '{', b'\xff',
+    '{"healthy":"false","last_healthy_at":190}', '{"healthy":1}', '{"healthy":0}',
+    '{"healthy":null}', '{"healthy":[]}', '{"healthy":{"error":"private-synthetic"}}',
+    '{"healthy":true,"last_healthy_at":"private-synthetic"}',
+    '{"healthy":true,"last_healthy_at":true}', '{"healthy":true,"last_healthy_at":[]}',
+    '{"healthy":true,"last_healthy_at":1e999}', '{"healthy":true,"last_healthy_at":"NaN"}',
+    pytest.param('{"healthy":true,"last_healthy_at":' + '9' * 400 + '}', id='timestamp-overflow'),
+    pytest.param('[' * 1500 + ']' * 1500, id='deep-json'),
+])
+def test_invalid_collector_health_is_unreadable(tmp_path, monkeypatch, raw):
+    response, report = _check_collector_health(tmp_path, monkeypatch, raw)
+    assert response.status_code == 503
+    assert response.json['ready'] is False and response.json['collection_healthy'] is False
+    assert report['healthy'] is False and 'database_unreadable' in report['issues']
+    assert 'collector' not in report
+    assert b'private-synthetic' not in response.data and 'private-synthetic' not in json.dumps(report)
+
+
+@pytest.mark.parametrize('health, issues', [
+    ({}, {'collection_stale'}),
+    ({'last_healthy_at': 190}, {'collection_degraded'}),
+    ({'healthy': False, 'last_healthy_at': None}, {'collection_stale', 'collection_degraded'}),
+    ({'healthy': True, 'last_healthy_at': '190.5'}, set()),
+])
+def test_readable_collector_health_preserves_readiness(tmp_path, monkeypatch, health, issues):
+    response, report = _check_collector_health(tmp_path, monkeypatch, json.dumps(health))
+    assert response.status_code == 200 and response.json['ready'] is True
+    assert response.json['collection_healthy'] is health.get('healthy', False)
+    assert report['collector'] == health and set(report['issues']) == issues
+
+
+def test_invalid_collector_health_does_not_clear_active_failures(tmp_path):
+    from rep0rter import operations
+    from rep0rter.store import Store
+
+    db = tmp_path / 'health.sqlite'
+    with Store(db) as store:
+        with store.conn:
+            store.conn.executemany('INSERT INTO runs(started_at,finished_at,error) VALUES(?,?,?)',
+                                   [(i, i + 1, 'failed') for i in range(3)])
+
+        def check(healthy, stamp, state, now):
+            store.set_kv('collector_health', json.dumps({'healthy': healthy, 'last_healthy_at': stamp}))
+            report = operations.check_health(db, now=now, min_free_bytes=0)
+            return operations.alert_transitions(report, state, now=now)
+
+        _, initial = check(False, None, {}, 20000)
+        assert set(initial['active']) == {'collection_stale', 'collection_degraded', 'consecutive_failures'}
+        notices, invalid = check(False, False, initial, 20001)
+        assert [(n['kind'], n['key']) for n in notices] == [('alert', 'database_unreadable')]
+        for key, value in initial['active'].items():
+            assert invalid['active'][key] == value
+        notices, valid = check(True, 20002, invalid, 20002)
+        assert set(valid['active']) == {'consecutive_failures'}
+        assert {n['key'] for n in notices if n['kind'] == 'recovery'} == {
+            'database_unreadable', 'collection_stale', 'collection_degraded'}
+
+
 def test_snapshot_encryption_rejects_tampering_and_other_receivers():
     crypto = pytest.importorskip('cryptography')
     from cryptography.exceptions import InvalidTag
