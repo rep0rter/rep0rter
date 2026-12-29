@@ -282,6 +282,20 @@ def collect(store, days=2, max_channels=None, session=None, *, metrics=None, req
     selected.sort(key=lambda item: item[1].get('last_attempt', 0))
     if max_channels is not None:
         selected = selected[:max_channels]
+    # Even a deferred channel or empty head needs a stable start. A newly
+    # due refresh can widen the window, but the clock must not narrow it.
+    for channel, state, due in selected:
+        if state.get('pending_before'):
+            continue
+        high = state.get('last_complete_ts')
+        lower = Decimal(high) - OVERLAP if high else Decimal(str(now - days * 86400))
+        if due:
+            lower = min(lower, Decimal(str(now - 48 * 3600)))
+        if channel.id in reconciliation_ids:
+            lower = min(lower, Decimal(str(now - max(days, 7) * 86400)))
+        if state.get('pending_window_lower'):
+            lower = min(lower, Decimal(state['pending_window_lower']))
+        state['pending_window_lower'] = str(lower)
     for position, (channel, state, due) in enumerate(selected):
         if not session.remaining:
             # No HTTP happened: preserve attempt/refresh timestamps and pending
@@ -299,20 +313,14 @@ def collect(store, days=2, max_channels=None, session=None, *, metrics=None, req
         catch_up['resumed_channels'] += int(bool(state.get('pending_before')))
         bootstrap = not state.get('last_complete_ts')
         recovery = bool(state.get('error'))
-        lower = Decimal(state['last_complete_ts']) - OVERLAP if not bootstrap else Decimal(str(now - days * 86400))
-        if due:
-            lower = min(lower, Decimal(str(now - 48 * 3600)))
-        if channel.id in reconciliation_ids:
-            lower = min(lower, Decimal(str(now - max(days, 7) * 86400)))
         old_high = state.get('last_complete_ts')
-        # A recheck may reach past this scan's normal window. Keep that extra
-        # work for this pass only, even if it takes several runs to finish.
-        window_lower = lower
         if state.get('pending_before'):
             lower = Decimal(state['pending_lower'])
             window_lower = Decimal(state.get('pending_window_lower', state['pending_lower']))
-        elif state.get('head_lower'):
-            lower = min(lower, Decimal(state['head_lower']))
+        else:
+            window_lower = Decimal(state['pending_window_lower'])
+            # Keep extra replay work for this pass only.
+            lower = min(window_lower, Decimal(state['head_lower'])) if state.get('head_lower') else window_lower
         attempt_state = dict(state, last_attempt=start, last_posted=channel.last_posted_at.timestamp() if channel.last_posted_at else None,
                              total_messages=channel.total_messages, last_synced=channel.last_synced_at.timestamp() if channel.last_synced_at else None)
         # A directory change can add rows anywhere above the resumed cursor,
@@ -357,8 +365,6 @@ def collect(store, days=2, max_channels=None, session=None, *, metrics=None, req
                 failures += 1
                 reasons[cid] = error
                 next_state.update(pending_before=resume_before, pending_lower=str(lower) if resume_before else None, pending_high=str(high) if resume_before else None)
-                if resume_before and lower < window_lower:
-                    next_state['pending_window_lower'] = str(window_lower)
             if due and complete:
                 next_state['last_refresh'] = now
                 next_state['last_reconciliation'] = now
