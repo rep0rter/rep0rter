@@ -6,6 +6,7 @@ import argparse
 from dataclasses import replace
 import hashlib
 import logging
+import sqlite3
 import sys
 import time
 import json
@@ -305,7 +306,11 @@ def run_once(cfg: Config, dry_run: bool = False, no_llm: bool = False, days: int
             health=json.loads(store.get_kv('collector_health','{}'))
             store.finish_run(run_id, collected, posted,error='degraded collection: see collector_health' if health.get('healthy') is False else None)
         except Exception as exc:
-            store.finish_run(run_id, collected, posted, error=repr(exc))
+            try:
+                store.finish_run(run_id, collected, posted, error=repr(exc))
+            except (OSError, sqlite3.Error) as receipt_error:
+                # A full disk can also prevent SQLite from recording the failure.
+                log.error("Could not record failure for run %d (%s)", run_id, type(receipt_error).__name__)
             raise
     return collected, posted
 

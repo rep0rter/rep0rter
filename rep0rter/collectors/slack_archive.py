@@ -130,6 +130,24 @@ def fetch_channels(session: requests.Session) -> list[ChannelRow]:
     return rows
 
 
+def _require_channel(record: dict, channel_id: str) -> None:
+    # A scoped result can omit channel. If supplied, compare only an ID
+    # (a string or a channel object's id), never a name or a shared attachment.
+    channel = record.get("channel", channel_id)
+    if isinstance(channel, dict):
+        channel = channel.get("id")
+    if channel != channel_id:
+        raise RuntimeError("cannot verify archive channel")
+
+
+def validate_page_channels(payload: dict, channel_id: str) -> None:
+    """Check the envelope and every row before filtering or merging messages."""
+    _require_channel(payload, channel_id)
+    for raw in payload["messages"]:
+        if isinstance(raw, dict):
+            _require_channel(raw, channel_id)
+
+
 def _timestamp(value) -> Decimal:
     try:
         stamp = Decimal(str(value))
@@ -192,7 +210,8 @@ def channel_is_older_than(session, channel_id: str, lower: Decimal) -> bool:
         try:
             raw = json.loads(metadata['title'])
             stamp = _timestamp(raw['ts'])
-            if node.get('id') not in _html_timestamp_ids(raw['ts'], stamp):
+            if (node.get('id') not in _html_timestamp_ids(raw['ts'], stamp)
+                    or raw.get('channel', channel_id) != channel_id):
                 return False
         except (ValueError, KeyError, TypeError, RuntimeError):
             return False
@@ -219,11 +238,13 @@ def channel_window_is_complete(session, channel_id: str, lower: Decimal, collect
     if covered_after is not None and covered_after < lower:
         return False
     soup = BeautifulSoup(_get(session, BASE_URL + '/index/channel/' + channel_id).text, 'html.parser')
-    return _verify_channel_window(session, channel_id, lower, collected, soup,
+    # A set or a deduplicated mapping can only attest to one row per ID.
+    counts = collected if isinstance(collected, Counter) else dict.fromkeys(collected, 1)
+    return _verify_channel_window(session, channel_id, lower, counts, soup,
                                   covered_after=covered_after)
 
 
-def _verify_channel_window(session, channel_id, lower, collected, soup, *, covered_after=None):
+def _verify_channel_window(session, channel_id, lower, counts, soup, *, covered_after=None):
     from .state import BudgetExceeded
 
     feed, nav = soup.select_one('section[role="feed"]'), soup.select_one('nav[role="pagination"]')
@@ -253,6 +274,7 @@ def _verify_channel_window(session, channel_id, lower, collected, soup, *, cover
         relevant = sorted((month for month in months if month >= lower_month), reverse=True)
         if lower_month not in months or len(relevant) > 3:
             return False
+        seen = Counter()
         for month in relevant:
             path = months[month]['href']
             badge = months[month].select_one('.badge')
@@ -287,10 +309,18 @@ def _verify_channel_window(session, channel_id, lower, collected, soup, *, cover
                 if (node.get('id') not in _html_timestamp_ids(raw['ts'], stamp)
                         or not start_ts <= stamp < end_ts or raw.get('channel', channel_id) != channel_id):
                     return False
-                if (not raw.get('subtype') and stamp >= lower and stamp not in collected
+                # A missing row replaced by another copy still fits the badge.
+                # Neither filtered rows nor a previous cursor prove multiplicity.
+                seen[stamp] += 1
+                if seen[stamp] > counts.get(stamp, 1):
+                    return False
+                # JSON filters on property presence, even for a null or empty subtype.
+                if stamp in counts and 'subtype' in raw:
+                    return False
+                if (not raw.get('subtype') and stamp >= lower and stamp not in counts
                         and not (covered_after is not None and stamp >= covered_after)):
                     return False
-        return True
+        return all(seen[stamp] == count for stamp, count in counts.items())
     except BudgetExceeded:
         raise
     except (ValueError, KeyError, TypeError, RuntimeError, OverflowError, OSError):
@@ -340,6 +370,8 @@ def root_from_html(session, channel_id: str, root_ts: str) -> dict | None:
             raw = json.loads(metadata['title'])
             if not isinstance(raw, dict) or str(raw.get('ts')) != root_ts:
                 continue
+            if raw.get('channel', channel_id) != channel_id:
+                return None
             valid_ids = _html_timestamp_ids(root_ts, _timestamp(root_ts))
             if node.get('id') not in valid_ids or (raw.get('thread_ts') and str(raw['thread_ts']) != root_ts):
                 continue
@@ -374,6 +406,7 @@ def iter_messages(session: requests.Session, channel_id: str, since: datetime) -
         payload = _get(session, BASE_URL + "/index/getmessage", **params).json()
         if not isinstance(payload, dict) or not isinstance(payload.get("messages"), list):
             raise RuntimeError(f"archive channel {channel_id} is unavailable or returned an invalid page")
+        validate_page_channels(payload, channel_id)
         page = payload["messages"]
         if not page:
             # Either the start of the channel, or a whole page of subtype
@@ -458,6 +491,7 @@ def event_id(channel_id: str, ts: str) -> str:
 
 def to_event(raw: dict, channel_id: str, public_channel_ids: set[str] | None = None) -> tuple[Event, tuple[str, str, str] | None]:
     """Convert a raw archive message into an Event (+ the author for the users table)."""
+    _require_channel(raw, channel_id)
     user = raw.get("user") or {}
     if not isinstance(user, dict):  # occasionally a bare user id string
         user = {"id": str(user)}

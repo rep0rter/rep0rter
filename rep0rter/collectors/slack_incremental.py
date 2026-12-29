@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import time
+from collections import Counter
 from dataclasses import asdict
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
@@ -151,6 +152,7 @@ def _allowed(store, event=None, container_id=None):
 def scan(session, channel_id, lower, *, max_pages=30, start_before=None):
     """Return snapshots + completeness. Empty filtered pages never prove completion."""
     collected, before = {}, start_before
+    observed = Counter()
     # A resumed cursor was committed atomically with the preceding snapshots.
     # Keep that coverage boundary separate from this scan's moving cursor:
     # newer rows need not be downloaded again to prove the remaining window.
@@ -169,6 +171,7 @@ def scan(session, channel_id, lower, *, max_pages=30, start_before=None):
             return list(collected.values()), False, 'request budget exhausted', before
         if not isinstance(payload, dict) or not isinstance(payload.get('messages'), list):
             raise RuntimeError('unavailable channel or invalid archive response')
+        api.validate_page_channels(payload, channel_id)
         if not payload['messages'] and before is None and not collected:
             # An unbounded head page can establish an older raw bound for a quiet
             # channel. The homepage last-posted alone cannot prove this.
@@ -178,6 +181,7 @@ def scan(session, channel_id, lower, *, max_pages=30, start_before=None):
                 return [], False, 'request budget exhausted while verifying empty after page', None
             if not isinstance(payload, dict) or not isinstance(payload.get('messages'), list):
                 raise RuntimeError('unavailable channel or invalid empty-page verification response')
+            api.validate_page_channels(payload, channel_id)
         if not payload['messages']:
             if before is None and not collected:
                 try:
@@ -187,19 +191,24 @@ def scan(session, channel_id, lower, *, max_pages=30, start_before=None):
                     return [], False, 'request budget exhausted while verifying quiet channel HTML', None
             return list(collected.values()), False, 'ambiguous empty page: upstream exposes no raw cursor', before
         page = {}
+        page_counts = Counter()
         for raw in payload['messages']:
             if not isinstance(raw, dict) or 'ts' not in raw:
                 raise RuntimeError('malformed archive message')
             ts = api._timestamp(raw['ts'])
+            page_counts[ts] += 1
             page[ts] = api._merge_duplicate(page[ts], raw) if ts in page else raw
         oldest = min(page)
         for ts, raw in page.items():
             if ts >= lower:
+                # Overlapping pages can show the same raw rows repeatedly.
+                # Only copies seen together can corroborate duplicates in HTML.
+                observed[ts] = max(observed[ts], page_counts[ts])
                 collected[ts] = api._merge_duplicate(collected[ts], raw) if ts in collected else raw
         if before is not None and oldest >= Decimal(before):
             if Decimal(before) != Decimal(before).to_integral_value() and len(payload['messages']) < 100:
                 try:
-                    if api.channel_window_is_complete(session, channel_id, lower, collected,
+                    if api.channel_window_is_complete(session, channel_id, lower, observed,
                                                       covered_after=covered_after):
                         return list(collected.values()), True, '', None
                 except BudgetExceeded:
@@ -217,6 +226,7 @@ def refresh_root(session, channel_id, root_ts, public_ids):
                        before=str(Decimal(root_ts).to_integral_value(rounding=ROUND_FLOOR) + 1), count=100).json()
     if not isinstance(payload, dict) or not isinstance(payload.get('messages'), list):
         raise RuntimeError('invalid root refresh response')
+    api.validate_page_channels(payload, channel_id)
     matches = [r for r in payload['messages'] if isinstance(r, dict) and str(r.get('ts')) == root_ts]
     if not matches:
         raw = api.root_from_html(session, channel_id, root_ts)
@@ -295,15 +305,24 @@ def collect(store, days=2, max_channels=None, session=None, *, metrics=None, req
         if channel.id in reconciliation_ids:
             lower = min(lower, Decimal(str(now - max(days, 7) * 86400)))
         old_high = state.get('last_complete_ts')
+        # A recheck may reach past this scan's normal window. Keep that extra
+        # work for this pass only, even if it takes several runs to finish.
+        window_lower = lower
         if state.get('pending_before'):
             lower = Decimal(state['pending_lower'])
+            window_lower = Decimal(state.get('pending_window_lower', state['pending_lower']))
+        elif state.get('head_lower'):
+            lower = min(lower, Decimal(state['head_lower']))
         attempt_state = dict(state, last_attempt=start, last_posted=channel.last_posted_at.timestamp() if channel.last_posted_at else None,
                              total_messages=channel.total_messages, last_synced=channel.last_synced_at.timestamp() if channel.last_synced_at else None)
-        # A resumed before page cannot observe arrivals at the head. Remember
-        # directory changes across every page until we can start a fresh scan.
-        if state.get('pending_before') and any(attempt_state[k] != state.get(k)
-                                               for k in ('last_posted', 'total_messages')):
+        # A directory change can add rows anywhere above the resumed cursor,
+        # even outside the next overlap. Finish scanning below it as usual.
+        # Do not roll a previous pass's extra replay into every new change.
+        legacy_change = state.get('head_changed') and not state.get('head_lower')
+        if state.get('pending_before') and (legacy_change or any(
+                attempt_state[k] != state.get(k) for k in ('last_posted', 'total_messages'))):
             attempt_state['head_changed'] = True
+            attempt_state['head_lower'] = str(max(window_lower, Decimal(state['pending_before'])))
         next_state = dict(attempt_state)
         try:
             # Share pages across the remaining channels. A busy channel can
@@ -312,7 +331,9 @@ def collect(store, days=2, max_channels=None, session=None, *, metrics=None, req
             raws, complete, error, resume_before = scan(session, channel.id, lower,
                 max_pages=page_allowance, start_before=state.get('pending_before'))
             if not state.get('pending_before') and (complete or resume_before):
+                # An interrupted recheck now carries its bound in pending_lower.
                 next_state.pop('head_changed', None)
+                next_state.pop('head_lower', None)
             events, authors = [], []
             for raw in raws:
                 event, author = api.to_event(raw, channel.id, public_ids)
@@ -329,12 +350,15 @@ def collect(store, days=2, max_channels=None, session=None, *, metrics=None, req
             high = max([Decimal(str(raw['ts'])) for raw in raws] + [Decimal(state.get('pending_high') or old_high or str(lower))])
             if complete:
                 next_state.update(last_complete_ts=str(high), last_success=time.time(), pending_before=None, pending_lower=None, pending_high=None)
+                next_state.pop('pending_window_lower', None)
                 if next_state.get('head_changed'):
                     next_state.update(gap=True, error=HEAD_PENDING)
             else:
                 failures += 1
                 reasons[cid] = error
                 next_state.update(pending_before=resume_before, pending_lower=str(lower) if resume_before else None, pending_high=str(high) if resume_before else None)
+                if resume_before and lower < window_lower:
+                    next_state['pending_window_lower'] = str(window_lower)
             if due and complete:
                 next_state['last_refresh'] = now
                 next_state['last_reconciliation'] = now

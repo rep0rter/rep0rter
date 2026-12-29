@@ -121,3 +121,57 @@ def test_permalink_resolution_accepts_php_stripped_zero_but_still_rejects_ambigu
     page = document({'2026-10': [{'ts': OCTOBER}, {'ts': OCTOBER}]}, '2026-10', php_ids=True)
     monkeypatch.setattr(archive, '_get', Mock(return_value=Mock(text=page)))
     assert archive.verified_month_fragments(Mock(), 'C', '2026-10') == {}
+
+
+def test_missing_row_replaced_by_duplicate_cannot_prove_coverage(monkeypatch):
+    row = {'ts': SEPTEMBER}
+    joins = [{'ts': f'1789571777.{800000 - i}', 'subtype': 'channel_join'} for i in range(99)]
+    # LIMIT precedes subtype filtering. Only one copy fits in either JSON
+    # response. The 101st HTML row could have displaced an unseen neighbor.
+    page = document({'2026-09': joins + [row, row]}, '2026-09', php_ids=True)
+    _, budget = transport(monkeypatch, [[row], [row], page])
+    rows, complete, error, cursor = inc.scan(budget, 'C', LOWER)
+    assert rows == [row] and not complete and 'did not advance' in error
+    assert cursor == SEPTEMBER and budget.metrics.requests == 3
+
+
+def test_rounded_anchor_collision_keeps_distinct_exact_timestamps(monkeypatch):
+    rows = [{'ts': SEPTEMBER}, {'ts': '1789571777.383128'}]
+    page = document({'2026-09': rows}, '2026-09', php_ids=True)
+    assert page.count('id="ts-1789571777.3831"') == 2
+    _, budget = transport(monkeypatch, [rows, rows, page])
+    assert inc.scan(budget, 'C', LOWER) == (rows, True, '', None)
+
+
+def test_subtype_duplicate_cannot_prove_an_empty_window(monkeypatch):
+    row = {'ts': SEPTEMBER, 'subtype': 'channel_join'}
+    page = document({'2026-09': [row, row]}, '2026-09')
+    _, budget = transport(monkeypatch, [[], [], page])
+    rows, complete, error, cursor = inc.scan(budget, 'C', LOWER)
+    assert not rows and not complete and 'ambiguous empty page' in error
+    assert cursor is None and budget.metrics.requests == 3
+
+
+@pytest.mark.parametrize('duplicate_month', ['2026-09', '2026-10'])
+def test_prior_coverage_does_not_establish_raw_multiplicity(monkeypatch, duplicate_month):
+    months = {'2026-09': [{'ts': SEPTEMBER}], '2026-10': [{'ts': OCTOBER}]}
+    months[duplicate_month] *= 2
+    _, budget = transport(monkeypatch, [[{'ts': SEPTEMBER}], document(months, '2026-10'),
+                                         document(months, '2026-09')])
+    _, complete, error, cursor = inc.scan(budget, 'C', LOWER, start_before=SEPTEMBER)
+    assert not complete and 'did not advance' in error and cursor == SEPTEMBER
+    assert budget.metrics.requests == (3 if duplicate_month == '2026-09' else 2)
+
+
+@pytest.mark.parametrize('html_rows', [
+    [{'ts': SEPTEMBER}, {'ts': SEPTEMBER}],
+    [{'ts': SEPTEMBER}, {'ts': SEPTEMBER, 'subtype': 'channel_join'}, {'ts': '1789571777.383130'}],
+    [{'ts': SEPTEMBER}, {'ts': SEPTEMBER, 'subtype': ''}, {'ts': '1789571777.383130'}],
+    [{'ts': SEPTEMBER}, {'ts': '1789571777.383130'}],
+])
+def test_html_must_account_for_all_observed_json_rows(monkeypatch, html_rows):
+    rows = [{'ts': SEPTEMBER}, {'ts': SEPTEMBER}, {'ts': '1789571777.383130'}]
+    page = document({'2026-09': html_rows}, '2026-09')
+    _, budget = transport(monkeypatch, [rows, rows, page])
+    _, complete, error, cursor = inc.scan(budget, 'C', LOWER)
+    assert not complete and 'did not advance' in error and cursor == SEPTEMBER
