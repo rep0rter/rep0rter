@@ -230,6 +230,54 @@ def messages(*timestamps):
     return [{'ts': ts, 'text': 'Synthetic civic update'} for ts in timestamps]
 
 
+@pytest.mark.parametrize('head, reason', [
+    ([], 'budget exhausted'),
+    ([[{'ts': HIGH, 'channel': 'OTHER'}]], 'cannot verify archive channel'),
+])
+def test_empty_after_retry_keeps_inclusive_lower_until_head_is_read(tmp_path, catch_up, head, reason):
+    # HIGH is a filtered join. Strict after excludes the other row at the
+    # exact lower second. The first run cannot verify the unbounded head.
+    params, first, health = catch_up([], *head, count=2, elapsed=0)
+    assert reason in first['error'] and not health['healthy']
+    edge = params['after'] + '.000000'
+    retry, state, health = catch_up([], messages(edge), count=2, elapsed=3600)
+    with Store(tmp_path / 'db') as store:
+        assert store.get_event('slack:C:' + edge)
+    assert retry == params and state['last_complete_ts'] == edge
+    assert health['history_complete'] and health['healthy']
+    assert 'pending_window_lower' not in state and not state.get('pending_lower')
+
+
+@pytest.mark.parametrize('days', [2, 7])
+def test_directory_uses_last_request_before_channel_scan(tmp_path, monkeypatch, days):
+    now = 1789586500
+    posted = now if days == 2 else now - 4 * 86400
+    channel = inc.api.ChannelRow('C', 'synthetic', '', '', 10, 2,
+                                 datetime.fromtimestamp(posted, timezone.utc))
+    monkeypatch.setattr(inc.time, 'time', lambda: now)
+
+    def directory(client):
+        client.get('directory')
+        return [channel]
+
+    monkeypatch.setattr(inc.api, 'fetch_channels', directory)
+    lower = str(now - days * 86400)
+    edge = lower + '.000001'
+    with Store(tmp_path / 'db') as store:
+        _, budget = transport(monkeypatch, [[]], limit=1)
+        inc.collect(store, session=budget)
+        deferred = read_state(store, 'slack:C')
+        assert deferred['gap'] and 'last_attempt' not in deferred and 'last_refresh' not in deferred
+        assert not read_state(store, 'slack:health')['history_complete']
+        now += 3600
+        session, budget = transport(monkeypatch, [[], messages(edge), messages(lower + '.000000')], limit=3)
+        inc.collect(store, session=budget)
+        assert session.get.call_args_list[1].kwargs['params']['after'] == lower
+        assert store.get_event('slack:C:' + edge)
+        assert read_state(store, 'slack:health')['history_complete']
+        assert 'pending_window_lower' not in read_state(store, 'slack:C')
+
+
 @pytest.mark.parametrize('legacy_change', [False, True])
 def test_late_arrival_above_resumed_cursor_is_stored_before_healthy(tmp_path, catch_up, legacy_change):
     _, first, _ = catch_up(messages(HIGH, OLD), count=2)

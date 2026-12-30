@@ -7,7 +7,8 @@ from unittest.mock import Mock
 import pytest
 
 from rep0rter.collectors import slack_archive as archive, slack_incremental as inc
-from rep0rter.collectors.state import BudgetSession, Metrics
+from rep0rter.collectors.state import BudgetSession, Metrics, read_state
+from rep0rter.store import Store
 
 
 SEPTEMBER = '1789571777.383129'
@@ -96,6 +97,33 @@ def test_empty_json_head_is_verified_against_full_current_month(monkeypatch):
     _, budget = transport(monkeypatch, [[], [], document(months, '2026-10')])
     assert inc.scan(budget, 'C', Decimal('1792400000')) == ([], True, '', None)
     assert budget.metrics.requests == 3
+
+
+@pytest.mark.parametrize('first_limit', [1, 2, 3])
+def test_empty_head_retry_cannot_age_out_an_unseen_message(tmp_path, monkeypatch, first_limit):
+    now = float(LOWER) + 2 * 86400 + 0.25
+    monkeypatch.setattr(inc.time, 'time', lambda: now)
+    channel = archive.ChannelRow('C', 'synthetic', '', '', 10, 101, None)
+    monkeypatch.setattr(archive, 'fetch_channels', lambda _: [channel])
+    # Both JSON queries filter the newest 100 rows after LIMIT. The full
+    # month still shows an eligible 101st row just inside the original window.
+    joins = [{'ts': f'{int(now) - i}.000001', 'subtype': 'channel_join'} for i in range(1, 101)]
+    hidden = {'ts': str(LOWER + Decimal('0.250001'))}
+    page = document({'2026-09': [hidden, *reversed(joins)]}, '2026-09')
+    for limit in (first_limit, 3):
+        session, budget = transport(monkeypatch, [[], [], page], limit=limit)
+        with Store(tmp_path / 'db') as store:
+            inc.collect(store, session=budget)
+            state = read_state(store, 'slack:C')
+            health = read_state(store, 'slack:health')
+            assert not store.event_count()
+        assert state['gap'] and not health['history_complete'] and not health['healthy']
+        assert ('ambiguous empty page' if limit == 3 else 'budget exhausted') in state['error']
+        assert not state.get('pending_before') and 'last_complete_ts' not in state
+        assert session.get.call_args_list[0].kwargs['params']['after'] == str(LOWER)
+        assert budget.metrics.requests == limit
+        now += 3600
+    assert Decimal(state['pending_window_lower']) == LOWER + Decimal('0.25')
 
 
 @pytest.mark.parametrize('broken', ['missing_eligible', 'incomplete_html', 'missing_count'])
